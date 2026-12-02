@@ -41,11 +41,23 @@ class DownloadServer(private val downloads: Downloads) {
         }
     }
 
-    private fun file(file: File, mime: String, request: WebResourceRequest): WebResourceResponse {
+    /**
+     * A downloaded track's file, where the page asks its server for it (see
+     * Downloads.partOnPhone): from the phone instead, as the server would answer (a part of
+     * it, where asked; readable by the page's fetch() too, as the server's is). Null for
+     * anything else, which goes to the network as it would.
+     */
+    fun fromPhone(request: WebResourceRequest): WebResourceResponse? {
+        val (saved, mime) = downloads.partOnPhone(request.url.toString()) ?: return null
+        return file(saved, mime, request, SHARED).takeIf { it.statusCode != 404 }
+    }
+
+    private fun file(file: File, mime: String, request: WebResourceRequest, extra: Map<String, String> = emptyMap()): WebResourceResponse {
         if (!file.isFile) return notFound()
         val total = file.length()
         val header = request.requestHeaders.entries.firstOrNull { it.key.equals("Range", ignoreCase = true) }?.value
         val headers = HashMap(NO_STORE)
+        headers.putAll(extra)
         headers["Accept-Ranges"] = "bytes"
         return try {
             when (val range = ByteRange.of(header, total)) {
@@ -97,6 +109,12 @@ class DownloadServer(private val downloads: Downloads) {
         const val PATH = "__plexamp-web-android/downloads/"
 
         private val NO_STORE = mapOf("Cache-Control" to "no-store")
+
+        // (The server's own answers can be read by the page, whose address is another.)
+        private val SHARED = mapOf(
+            "Access-Control-Allow-Origin" to "*",
+            "Access-Control-Expose-Headers" to "Content-Length, Content-Range, Accept-Ranges",
+        )
 
         // (What Plex sends as covers: its first bytes say.)
         private fun imageTypeOf(file: File): String {

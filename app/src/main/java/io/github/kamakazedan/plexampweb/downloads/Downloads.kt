@@ -339,6 +339,37 @@ class Downloads(
     fun storeFor(server: String?): DownloadStore? = shelves.storeIfAny(server ?: current)
 
     /**
+     * A downloaded track's file, and its type, where `url` asks the server the player's on
+     * for that track's file as it is (see PartRequest) and Play downloads says to play
+     * downloads now. The player plays a download from the phone itself, but one that hasn't
+     * heard what's downloaded yet (just opened, before the app's said, or a player from
+     * before 0.41.4) asks the server: then it comes from the phone all the same, and none
+     * of it over the network. Null otherwise (asked of the server, as ever): only at one of
+     * the addresses the player gave for that server, and only a track downloaded as it is
+     * (one converted isn't that file). Called on WebView's own threads.
+     */
+    fun partOnPhone(url: String): Pair<File, String>? {
+        if (!url.contains(PartRequest.MARK) || !downloadsPlayNow()) return null
+        val server = current ?: return null
+        // (The player gives its account as it opens: till then, the one kept.)
+        val account = given?.takeIf { it.serverId == server } ?: vault.read()?.takeIf { it.serverId == server } ?: return null
+        val part = PartRequest.partOf(url, account.uris) ?: return null
+        val store = shelves.storeIfAny(server) ?: return null
+        val saved = store.index().tracks.values.firstOrNull { PartRequest.isFileOf(it.version, part) } ?: return null
+        val file = store.trackFile(saved.file)
+        return if (file.isFile) file to saved.mime else null
+    }
+
+    // Whether Play downloads says to play them now (as the player has it: see its
+    // downloads.js): always, or on mobile data while the phone's on it. (Only offline: the
+    // server's asked while it can be reached.)
+    private fun downloadsPlayNow(): Boolean = when (settings.prefer) {
+        DownloadSettings.ALWAYS -> true
+        DownloadSettings.MOBILE -> !Connectivity.isUnmetered(context)
+        else -> false
+    }
+
+    /**
      * Whether `url` is one of the addresses the page has downloads at (see DownloadServer),
      * at the player's own address: they're on the phone, and never asked of the network.
      */

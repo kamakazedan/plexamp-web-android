@@ -3,6 +3,18 @@
 What changed in each version of plexamp-web for Android, newest first. The
 version you're running is in **Settings** (long-press the app's icon).
 
+## 0.3.2 - 2026-12-02
+
+### Fixed
+
+- **Downloads used mobile data**: with **Play downloads** on **Always**, a
+  downloaded track could still come from your server over mobile data,
+  played just as the app opened, before the player had heard what's on the
+  phone. The app now answers the player's own requests for a downloaded
+  track's file from the phone instead, so none of it comes over the network
+  (with **Play downloads** on **Always**, or **On mobile data** while you're
+  on it). plexamp-web 0.41.4 fixes it in the player too.
+
 ## 0.3.1 - 2026-11-27
 
 ### Fixed
