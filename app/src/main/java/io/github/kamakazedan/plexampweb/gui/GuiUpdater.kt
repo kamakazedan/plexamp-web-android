@@ -40,8 +40,12 @@ class GuiUpdater(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     sealed interface Outcome {
-        /** Saved: a new version (`changed`), or the same as before. */
-        data class Saved(val snapshot: GuiSnapshot, val changed: Boolean) : Outcome
+        /**
+         * Saved: a new version (`changed`), or the same as before. `gone`: files it can do
+         * without (those the page asked for among them: see update's `extra`) that the
+         * player says it hasn't got (404 or 410, or its page where the file would be).
+         */
+        data class Saved(val snapshot: GuiSnapshot, val changed: Boolean, val gone: Set<String> = emptySet()) : Outcome
 
         data class Failed(val reason: Reason, val status: Int = 0) : Outcome {
             /** As the app keeps it, to say in Settings why the last check failed: "REFUSED 403". */
@@ -100,6 +104,7 @@ class GuiUpdater(
         val files = LinkedHashMap<String, GuiFile>()
         val seen = HashSet<String>()
         val skipped = HashSet<String>() // asked for, as not needed, and not there
+        val gone = HashSet<String>() // of those, the ones the player says it hasn't got
         val parallel = Semaphore(PARALLEL)
         var appVersion: String? = null
         var bytes = 0L
@@ -138,7 +143,11 @@ class GuiUpdater(
                         }
                         onSaved(files.size)
                     }
-                    is One.Missing -> if (ref.required) return@coroutineScope Outcome.Failed(Reason.MISSING, result.status) else skipped += ref.path
+                    is One.Missing -> {
+                        if (ref.required) return@coroutineScope Outcome.Failed(Reason.MISSING, result.status)
+                        skipped += ref.path
+                        if (result.status in NOT_THERE) gone += ref.path
+                    }
                     is One.Refused -> if (ref.required) return@coroutineScope Outcome.Failed(Reason.REFUSED, result.status) else skipped += ref.path
                     One.Unreachable -> if (ref.required) return@coroutineScope Outcome.Failed(Reason.UNREACHABLE) else skipped += ref.path
                 }
@@ -150,10 +159,10 @@ class GuiUpdater(
             // The same version: kept as it was, with what the server said of each file now.
             val same = snapshot.copy(id = before.id, savedAt = before.savedAt)
             store.install(same)
-            Outcome.Saved(same, changed = false)
+            Outcome.Saved(same, changed = false, gone = gone)
         } else {
             store.install(snapshot)
-            Outcome.Saved(snapshot, changed = true)
+            Outcome.Saved(snapshot, changed = true, gone = gone)
         }
     }
 
@@ -212,5 +221,8 @@ class GuiUpdater(
         private const val PARALLEL = 4
         private const val MAX_FILES = 500
         private const val MAX_BYTES = 64L shl 20
+
+        /** The player saying it hasn't got a file: 404, 410, or its page where the file would be (see fetchOne's 415). */
+        private val NOT_THERE = setOf(404, 410, 415)
     }
 }

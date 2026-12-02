@@ -10,20 +10,32 @@ import java.nio.file.StandardCopyOption
  * see DownloadShelves):
  *
  *     index.json             what's kept (DownloadIndex)
+ *     index.json.bak         the one before it, in case it can't be read
  *     playlists/<id>.json    each playlist and its tracks as the server last gave them, for the player offline
  *     tracks/<file>          each track's file, once however many playlists have it
  *     covers/<file>          their albums' covers
  *
  * One lock for all of it, so a sync and the player's changes (a playlist added or
  * removed) take turns. The index is kept in memory, and on disk at each flush: a file
- * the index doesn't name is let go at the next sweep.
+ * the index doesn't name is let go at the next sweep (unless the index couldn't be
+ * read: see damaged).
  */
 class DownloadStore(private val root: File, private val clock: () -> Long = System::currentTimeMillis) {
     private val tracksDir = File(root, "tracks")
     private val coversDir = File(root, "covers")
     private val playlistsDir = File(root, "playlists")
     private val indexFile = File(root, "index.json")
+    private val backupFile = File(root, "index.json.bak")
     private val lock = Any()
+
+    /**
+     * Whether there was an index that couldn't be read, nor the one before it: nothing's
+     * let go of then (see sweep, and DownloadShelves), as the files it named may be all
+     * there is of these downloads. (Set by read, so before `index`.)
+     */
+    var damaged = false
+        private set
+
     private var index = read()
     private var dirty = false
 
@@ -52,10 +64,11 @@ class DownloadStore(private val root: File, private val clock: () -> Long = Syst
         flush()
     }
 
-    /** The index, on disk. */
+    /** The index, on disk (the one before it kept as it was, in case this one can't be read: see read). */
     fun flush() = synchronized(lock) {
         if (!dirty) return@synchronized
         root.mkdirs()
+        if (!damaged && indexFile.isFile) indexFile.renameTo(backupFile)
         GuiStore.writeAtomically(indexFile, index.toJson().toByteArray())
         dirty = false
     }
@@ -74,7 +87,16 @@ class DownloadStore(private val root: File, private val clock: () -> Long = Syst
     fun refreshPlaylist(id: String, title: String, tracks: List<String>, json: String) = synchronized(lock) {
         if (index.playlist(id) == null) return@synchronized // removed meanwhile
         savePlaylistJson(id, json)
-        update { idx -> idx.copy(playlists = idx.playlists.map { if (it.id == id) it.copy(title = title, tracks = tracks, checkedAt = clock()) else it }) }
+        update { idx -> idx.copy(playlists = idx.playlists.map { if (it.id == id) it.copy(title = title, tracks = tracks, checkedAt = clock(), doubtedAt = 0) else it }) }
+    }
+
+    /**
+     * A playlist the server says is gone, or has lost most of its tracks on the phone, for
+     * the first time: kept as it is, from now (see DownloadSync.refresh).
+     */
+    fun doubt(id: String) = synchronized(lock) {
+        val now = clock()
+        update { idx -> idx.copy(playlists = idx.playlists.map { if (it.id == id) it.copy(checkedAt = now, doubtedAt = now) else it }) }
     }
 
     /** Each playlist asked about again at the next sync, however lately it was: a sync under way goes round again. */
@@ -134,7 +156,13 @@ class DownloadStore(private val root: File, private val clock: () -> Long = Syst
         Files.move(from.toPath(), trackFile(saved.file).toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         val old = index.tracks[saved.id]
         update { it.copy(tracks = it.tracks + (saved.id to saved)) }
-        if (old != null && old.file != saved.file) trackFile(old.file).delete()
+        if (old != null && old.file != saved.file) {
+            // (On disk, the index names the new file before the old one goes: were the app
+            // stopped in between, it would name a file that isn't there, and the new one
+            // would be swept away.)
+            flush()
+            trackFile(old.file).delete()
+        }
         true
     }
 
@@ -230,6 +258,8 @@ class DownloadStore(private val root: File, private val clock: () -> Long = Syst
      * in is kept a while, to go on from where it got to), or a crash before a flush.
      */
     fun sweep() = synchronized(lock) {
+        // (Not where the index couldn't be read: it named them.)
+        if (damaged) return@synchronized
         val now = clock()
         val tracks = index.tracks.values.mapTo(HashSet()) { it.file }
         tracksDir.listFiles()?.forEach { f ->
@@ -247,14 +277,28 @@ class DownloadStore(private val root: File, private val clock: () -> Long = Syst
         root.deleteRecursively()
         index = DownloadIndex()
         dirty = false
+        damaged = false
         generation++
     }
 
-    private fun read(): DownloadIndex = try {
-        if (indexFile.isFile) DownloadIndex.fromJson(indexFile.readText()) else DownloadIndex()
-    } catch (e: Exception) {
-        // (Damaged: started again. The files it named are swept away, and downloaded again.)
-        DownloadIndex()
+    // The index on disk, or the one before it where it can't be read (damaged, or its
+    // saving cut short). Where neither can, it starts again, damaged: nothing's let go of.
+    private fun read(): DownloadIndex {
+        var unreadable = false
+        for (file in listOf(indexFile, backupFile)) {
+            if (!file.isFile) continue
+            try {
+                val read = DownloadIndex.fromJson(file.readText())
+                // (The one before, as the last couldn't be read: that one's let go of, so
+                // this one stays the one before at the next flush.)
+                if (unreadable) indexFile.delete()
+                return read
+            } catch (e: Exception) {
+                unreadable = true
+            }
+        }
+        damaged = unreadable
+        return DownloadIndex()
     }
 
     companion object {

@@ -201,10 +201,68 @@ class DownloadStoreTest {
     }
 
     @Test
-    fun aDamagedIndexStartsAfresh() {
-        root.mkdirs()
+    fun theIndexBeforeIsReadWhereTheLastCantBe() {
+        val store = store()
+        store.addPlaylist(playlist("10", "1"), "{}")
+        download(store, "1", "one")
+        store.flush()
+        store.addPlaylist(playlist("11", "2"), "{}")
         root.resolve("index.json").writeText("{ not json")
-        assertEquals(DownloadIndex(), store().index())
+        val again = store()
+        assertFalse(again.damaged)
+        assertEquals(listOf("10"), again.index().playlists.map { it.id })
+        assertEquals(setOf("1"), again.index().tracks.keys)
+        // ...and it stays the one before at the next flush.
+        again.claim("owner-a", "Home")
+        assertEquals(listOf("10"), DownloadIndex.fromJson(root.resolve("index.json.bak").readText()).playlists.map { it.id })
+        assertEquals("owner-a", store().index().owner)
+        // Saving cut short, with only the one before there: that one.
+        root.resolve("index.json").delete()
+        assertEquals(listOf("10"), store().index().playlists.map { it.id })
+    }
+
+    @Test
+    fun anIndexThatCantBeReadLetsGoOfNothing() {
+        val store = store()
+        store.addPlaylist(playlist("10", "1"), "{}")
+        download(store, "1", "one")
+        store.flush()
+        val tracks = root.resolve("tracks").list()!!.toSet()
+        root.resolve("index.json").writeText("{ not json")
+        root.resolve("index.json.bak").writeText("")
+        val again = store()
+        assertTrue(again.damaged)
+        assertEquals(DownloadIndex(), again.index())
+        // Not swept away: those files are all there is of these downloads.
+        again.sweep()
+        assertEquals(tracks, root.resolve("tracks").list()!!.toSet())
+        assertEquals(setOf("10.json"), root.resolve("playlists").list()!!.toSet())
+    }
+
+    @Test
+    fun aReplacedFileGoesOnlyOnceTheIndexOnDiskNamesTheNewOne() {
+        val store = store()
+        store.addPlaylist(playlist("10", "1"), "{}")
+        download(store, "1", "old")
+        store.flush()
+        download(store, "1", "new")
+        // (No flush: as if the app were stopped now.)
+        val onDisk = store().index().tracks.getValue("1")
+        assertEquals(store.index().tracks.getValue("1"), onDisk)
+        assertEquals("new", store.trackFile(onDisk.file).readText())
+    }
+
+    @Test
+    fun aPlaylistDoubtedTillTheServerSaysItsAsItWas() {
+        val store = store()
+        store.addPlaylist(playlist("10", "1"), "{}")
+        store.doubt("10")
+        assertEquals(now, store.index().playlist("10")!!.doubtedAt)
+        assertEquals(now, store.index().playlist("10")!!.checkedAt)
+        store.flush()
+        assertEquals(now, store().index().playlist("10")!!.doubtedAt)
+        store.refreshPlaylist("10", "List 10", listOf("1"), "{}")
+        assertEquals(0L, store.index().playlist("10")!!.doubtedAt)
     }
 
     @Test

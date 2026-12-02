@@ -98,6 +98,20 @@ class DownloadShelvesTest {
         assertFalse(File(root, "servers/not a server").exists())
     }
 
+    @Test
+    fun aPlaceWhoseIndexCantBeReadIsntSweptAway() {
+        val home = shelves().store("home")
+        home.addPlaylist(playlist("10", "1"), "{}")
+        download(home, "1", "one")
+        File(root, "servers/home/index.json").writeText("{ not json")
+        File(root, "servers/home/index.json.bak").delete()
+        val again = shelves()
+        again.sweep()
+        assertEquals(listOf("home"), again.servers())
+        assertTrue(again.store("home").damaged)
+        assertEquals(1, File(root, "servers/home/tracks").list()!!.size)
+    }
+
     // ---------- from before 0.3.0 ----------
 
     // Downloads as 0.2 kept them, straight in downloads/.

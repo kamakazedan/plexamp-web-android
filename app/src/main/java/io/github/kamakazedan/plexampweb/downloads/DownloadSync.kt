@@ -103,7 +103,11 @@ class DownloadSync(
         return Outcome.DONE
     }
 
-    // Each playlist as the server has it now (unless it was asked about only just now).
+    // Each playlist as the server has it now (unless it was asked about only just now). One
+    // the server says is gone, or says has lost more than half of its tracks on the phone,
+    // stays as it is till the server says so again, an hour or more later: a server that
+    // answers wrongly for a while (part-way through a scan or an upgrade, say) deletes
+    // nothing. Gone from the server then, it's gone from the phone too.
     private fun refresh() {
         for (p in store.index().playlists) {
             if (stopped()) throw PlexSource.Stopped()
@@ -115,9 +119,30 @@ class DownloadSync(
                 if (e is PlexSource.Unreachable || e is PlexSource.SignInRefused || e is PlexSource.Stopped) throw e
                 continue // (As it was last time, for now.)
             }
-            // (Gone from the server: gone from the phone too.)
-            if (now == null) store.removePlaylist(p.id) else store.refreshPlaylist(p.id, now.title, now.tracks.map { it.id }, now.json)
+            val index = store.index()
+            val tracks = now?.let { tracksOf(it, index) }
+            if (tracks == null || losesMost(p, tracks, index)) {
+                val since = clock() - p.doubtedAt
+                if (p.doubtedAt == 0L || since < 0) store.doubt(p.id)
+                if (p.doubtedAt == 0L || since !in DOUBT_MS..Long.MAX_VALUE) continue
+            }
+            if (now == null || tracks == null) store.removePlaylist(p.id) else store.refreshPlaylist(p.id, now.title, tracks, now.json)
         }
+    }
+
+    // A playlist's tracks as the server has them now: those with a file to download, and
+    // those without one just now (as the server can describe a track part-way through a
+    // scan) that are on the phone already, which stay as they are.
+    private fun tracksOf(now: FetchedPlaylist, index: DownloadIndex): List<String> {
+        val downloadable = now.tracks.mapTo(HashSet()) { it.id }
+        return trackIdsIn(now.json).filter { it in downloadable || it in index.tracks }
+    }
+
+    // Whether `tracks` leaves out more than half of a playlist's tracks on the phone.
+    private fun losesMost(p: SavedPlaylist, tracks: List<String>, index: DownloadIndex): Boolean {
+        val onPhone = p.tracks.filterTo(HashSet()) { it in index.tracks }
+        val kept = tracks.toHashSet()
+        return onPhone.count { it !in kept } * 2 > onPhone.size
     }
 
     private class Wanted(val spec: TrackSpec, val playlists: MutableList<String>)
@@ -177,6 +202,10 @@ class DownloadSync(
         } else {
             source.convert(spec, kbps, part) {}
         }
+        if (part.length() == 0L) {
+            part.delete()
+            throw PlexSource.TrackFailed("The server gave an empty file.")
+        }
         val name = store.fileName(spec.id, version, extension)
         val saved = SavedTrack(spec.id, name, part.length(), DownloadRules.mimeOf(name), version, spec.cover)
         if (!store.commit(saved, part)) return false
@@ -198,6 +227,17 @@ class DownloadSync(
     }
 
     companion object {
+        /**
+         * Every track's id in a playlist's JSON, in its order: those with a file to download,
+         * and those without one (see specsIn).
+         */
+        fun trackIdsIn(json: String?): List<String> {
+            val items = json?.let { runCatching { JSONObject(it).optJSONArray("items") }.getOrNull() } ?: return emptyList()
+            return (0 until items.length()).mapNotNull { i ->
+                items.optJSONObject(i)?.takeIf { it.optString("type") == "track" }?.optString("ratingKey")?.takeIf { DownloadStore.ID.matches(it) }
+            }
+        }
+
         /** The tracks in a playlist's JSON, as it's kept (see DownloadStore.playlistJson). */
         fun specsIn(json: String?): List<TrackSpec> {
             val items = json?.let { runCatching { JSONObject(it).optJSONArray("items") }.getOrNull() } ?: return emptyList()
@@ -231,6 +271,9 @@ class DownloadSync(
 
         /** A playlist asked about this lately isn't asked about again (one just added, say). */
         private const val FRESH_MS = 5 * 60 * 1000L
+
+        /** How long after the server first says a playlist's gone (or most of it is) it's taken at its word, if it says so again. */
+        private const val DOUBT_MS = 60 * 60 * 1000L
 
         private const val FLUSH_MS = 15_000L
         private const val COVER_ROOM = 8L shl 20

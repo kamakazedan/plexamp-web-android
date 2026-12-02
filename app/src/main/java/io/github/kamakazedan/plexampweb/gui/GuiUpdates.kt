@@ -83,7 +83,8 @@ class GuiUpdates(private val app: PlexampWebApp) {
         }
         prefs.lastCheckProblem = (outcome as? GuiUpdater.Outcome.Failed)?.code
         if (outcome is GuiUpdater.Outcome.Saved) {
-            prefs.misses = prefs.misses - outcome.snapshot.files.keys
+            // (Saved now, or the player says it hasn't got them: not asked for again.)
+            prefs.misses = prefs.misses - outcome.snapshot.files.keys - outcome.gone
             if (outcome.changed && previous != null) _updated.tryEmit(outcome.snapshot)
         }
     }

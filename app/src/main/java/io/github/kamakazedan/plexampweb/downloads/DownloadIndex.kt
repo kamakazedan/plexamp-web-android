@@ -34,6 +34,12 @@ data class SavedPlaylist(
     val checkedAt: Long = 0,
     /** Why some of its tracks aren't on the phone, after the last sync: SPACE, FAILED, or null. */
     val problem: String? = null,
+    /**
+     * When the server first said it's gone, or that most of its tracks on the phone are
+     * (0: it hasn't): kept as it is till the server says so again a while later (see
+     * DownloadSync.refresh).
+     */
+    val doubtedAt: Long = 0,
 ) {
     companion object {
         /** Not enough room for some of its tracks. */
@@ -78,7 +84,8 @@ data class DownloadIndex(
                     .put("added", p.added)
                     .put("tracks", JSONArray(p.tracks))
                     .put("checkedAt", p.checkedAt)
-                    .putOpt("problem", p.problem),
+                    .putOpt("problem", p.problem)
+                    .apply { if (p.doubtedAt != 0L) put("doubtedAt", p.doubtedAt) },
             )
         }
         val saved = JSONObject()
@@ -119,6 +126,7 @@ data class DownloadIndex(
                     tracks = (0 until ids.length()).map { ids.getString(it) },
                     checkedAt = p.optLong("checkedAt"),
                     problem = p.stringOrNull("problem"),
+                    doubtedAt = p.optLong("doubtedAt"),
                 )
             }
             val tracks = HashMap<String, SavedTrack>()

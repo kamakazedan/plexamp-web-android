@@ -4,7 +4,7 @@ plugins {
 }
 
 // The app's version. CI checks it matches the newest entry in CHANGELOG.md.
-val appVersion = "0.3.2"
+val appVersion = "0.3.3"
 
 android {
     namespace = "io.github.kamakazedan.plexampweb"
@@ -15,8 +15,10 @@ android {
         minSdk = 26
         targetSdk = 36
         versionName = appVersion
-        // 1.2.3 is 10203.
-        versionCode = appVersion.split('.').fold(0) { code, part -> code * 100 + part.toInt() }
+        // 1.2.3 is 10203: each part under 100, or two versions would share a code (0.1.100 and 0.2.0, say).
+        val parts = appVersion.split('.').map { it.toInt() }
+        require(parts.size == 3 && parts.all { it in 0..99 }) { "The version must be three numbers under 100: $appVersion" }
+        versionCode = parts.fold(0) { code, part -> code * 100 + part }
     }
 
     buildTypes {

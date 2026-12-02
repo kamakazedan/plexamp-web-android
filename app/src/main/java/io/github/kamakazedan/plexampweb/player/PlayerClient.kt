@@ -39,8 +39,14 @@ class PlayerClient(private val host: Host, private val server: GuiServer) : WebV
         fun openOutside(uri: Uri, userAsked: Boolean)
     }
 
+    // (Called on WebView's own threads, where anything thrown closes the app, and stops the
+    // music: something unforeseen goes to the network as it would without the app instead.)
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-        server.respond(request)
+        try {
+            server.respond(request)
+        } catch (e: Exception) {
+            null
+        }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val url = request.url
