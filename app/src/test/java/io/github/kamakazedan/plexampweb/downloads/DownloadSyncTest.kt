@@ -159,15 +159,15 @@ class DownloadSyncTest {
         add("10")
         sync()
         // Changed on the server a minute after: not asked about again so soon...
-        plex.playlists["10"] = PlexSamples.fetched("10", "Road trip", listOf(PlexSamples.track("5")))
+        plex.playlists["10"] = PlexSamples.fetched("10", "Road trip", listOf(PlexSamples.track("1", thumb = ALBUM), PlexSamples.track("5")))
         now += 60_000L
         sync()
         assertEquals(listOf("1", "2"), store.index().playlist("10")!!.tracks)
         // ...unless asked to check.
         store.askAgain()
         assertEquals(DownloadSync.Outcome.DONE, sync())
-        assertEquals(listOf("5"), store.index().playlist("10")!!.tracks)
-        assertEquals(setOf("5"), store.index().tracks.keys)
+        assertEquals(listOf("1", "5"), store.index().playlist("10")!!.tracks)
+        assertEquals(setOf("1", "5"), store.index().tracks.keys)
     }
 
     @Test
@@ -193,15 +193,95 @@ class DownloadSyncTest {
     }
 
     @Test
-    fun aPlaylistGoneFromTheServerGoesFromThePhone() {
+    fun aPlaylistGoneFromTheServerGoesFromThePhoneOnceItsSaidAgainAnHourLater() {
         add("10")
         add("11")
         sync()
         plex.playlists.remove("11")
         later()
+        // Said once (as a server part-way through a scan or an upgrade can, for a while): kept as it is...
+        assertEquals(DownloadSync.Outcome.DONE, sync())
+        assertEquals(listOf("10", "11"), store.index().playlists.map { it.id })
+        assertEquals(setOf("1", "2", "3"), store.index().tracks.keys)
+        // ...and said again within the hour.
+        now += 50 * 60 * 1000L
+        sync()
+        assertEquals(listOf("10", "11"), store.index().playlists.map { it.id })
+        // Still so an hour after it was first said: gone from the phone too.
+        now += 10 * 60 * 1000L
         assertEquals(DownloadSync.Outcome.DONE, sync())
         assertEquals(listOf("10"), store.index().playlists.map { it.id })
         assertEquals(setOf("1", "2"), store.index().tracks.keys)
+    }
+
+    @Test
+    fun aPlaylistThatComesBackIsTakenAsItWas() {
+        add("10")
+        sync()
+        val roadTrip = plex.playlists.remove("10")!!
+        later()
+        sync()
+        // Back, as it was: what the server said before is forgotten.
+        plex.playlists["10"] = roadTrip
+        later()
+        sync()
+        assertEquals(0L, store.index().playlist("10")!!.doubtedAt)
+        assertEquals(0L, DownloadStore(File(temp.root, "downloads")).index().playlist("10")!!.doubtedAt)
+        // Gone again hours later: said once, so kept as it is.
+        plex.playlists.remove("10")
+        now += 3 * 60 * 60 * 1000L
+        sync()
+        assertEquals(listOf("1", "2"), store.index().playlist("10")!!.tracks)
+        assertEquals(setOf("1", "2"), store.index().tracks.keys)
+    }
+
+    @Test
+    fun mostOfAPlaylistGoneIsTakenAtItsWordOnlyOnceItsSaidAgainAnHourLater() {
+        add("10")
+        add("12")
+        sync()
+        // The server says Road trip has none of its tracks now, then that it has one of its two:
+        // more than half of what's on the phone either way, so kept as it is.
+        plex.playlists["10"] = PlexSamples.fetched("10", "Road trip", emptyList())
+        later()
+        assertEquals(DownloadSync.Outcome.DONE, sync())
+        plex.playlists["10"] = PlexSamples.fetched("10", "Road trip", listOf(PlexSamples.track("5")))
+        now += 30 * 60 * 1000L
+        sync()
+        assertEquals(listOf("1", "2"), store.index().playlist("10")!!.tracks)
+        assertEquals(setOf("1", "2", "4"), store.index().tracks.keys)
+        // Still so an hour after it was first: taken at its word.
+        now += 30 * 60 * 1000L
+        assertEquals(DownloadSync.Outcome.DONE, sync())
+        assertEquals(listOf("5"), store.index().playlist("10")!!.tracks)
+        assertEquals(setOf("4", "5"), store.index().tracks.keys)
+        assertEquals(0L, store.index().playlist("10")!!.doubtedAt)
+    }
+
+    @Test
+    fun aTrackTheServerDescribesWithoutItsFileJustNowStaysOnThePhone() {
+        add("10")
+        sync()
+        // (As a server part-way through a scan can: track 2 without its file, and a new track 6 too.)
+        val bare = { id: String -> PlexSamples.track(id).apply { remove("Media") } }
+        plex.playlists["10"] = PlexSamples.fetched("10", "Road trip", listOf(PlexSamples.track("1", thumb = ALBUM), bare("2"), bare("6")))
+        later()
+        assertEquals(DownloadSync.Outcome.DONE, sync())
+        // Track 2 stays as it is. Track 6 has nothing to download yet, so it isn't counted.
+        assertEquals(listOf("1", "2"), store.index().playlist("10")!!.tracks)
+        assertEquals(setOf("1", "2"), store.index().tracks.keys)
+        assertEquals(listOf("1", "2"), plex.downloads)
+        assertEquals(listOf("1", "2", "6"), DownloadSync.trackIdsIn(store.playlistJson("10")))
+    }
+
+    @Test
+    fun anEmptyFileIsntKept() {
+        plex.playlists["13"] = PlexSamples.fetched("13", "Odd", listOf(PlexSamples.track("7", size = 0)))
+        add("13")
+        assertEquals(DownloadSync.Outcome.DONE, sync())
+        assertTrue(store.index().tracks.isEmpty())
+        assertEquals(SavedPlaylist.FAILED, problem("13"))
+        assertEquals(0, File(temp.root, "downloads/tracks").list()!!.size)
     }
 
     @Test

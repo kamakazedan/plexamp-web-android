@@ -33,6 +33,9 @@ class PlexClientTest {
     /** The first download of the file stops there, as a connection that drops. */
     private var cutAt = -1
 
+    /** The whole file's answered without saying how long it is. */
+    private var noLength = false
+
     private lateinit var plex: StandInServer
     private lateinit var other: StandInServer
 
@@ -72,6 +75,13 @@ class PlexClientTest {
                 val page = if (start == 0) all.take(2) else all.drop(start)
                 json(ex, JSONObject().put("MediaContainer", JSONObject().put("totalSize", all.size).put("Metadata", JSONArray(page))))
             }
+            path == "/playlists/7" || path == "/playlists/8" ->
+                json(ex, JSONObject().put("MediaContainer", JSONObject().put("Metadata", JSONArray().put(PlexSamples.playlistInfo(path.substringAfterLast('/'), "Odd")))))
+            // (Says it has 3, then has none after the first 2.)
+            path == "/playlists/8/items" -> {
+                val page = if (q["X-Plex-Container-Start"] == "0") listOf(PlexSamples.track("1"), PlexSamples.track("3")) else emptyList()
+                json(ex, JSONObject().put("MediaContainer", JSONObject().put("totalSize", 3).put("Metadata", JSONArray(page))))
+            }
             path.startsWith("/playlists/") -> ex.send(404, "text/plain", ByteArray(0))
             path == "/library/parts/1/1700000000/file.flac" -> part(ex)
             path == "/audio/:/transcode/universal/start.m3u8" -> {
@@ -97,7 +107,7 @@ class PlexClientTest {
         val range = ex.header("Range")?.let { ByteRange.of(it, file.size.toLong()) }
         if (range == null) {
             val upTo = if (cutAt >= 0) cutAt.also { cutAt = -1 } else file.size
-            return ex.send(200, "audio/flac", file, upTo = upTo)
+            return ex.send(200, "audio/flac", file, upTo = upTo, length = !noLength)
         }
         if (range == ByteRange.UNSATISFIABLE) {
             return ex.send(416, "text/plain", ByteArray(0), mapOf("Content-Range" to "bytes */${file.size}"))
@@ -148,6 +158,15 @@ class PlexClientTest {
     }
 
     @Test
+    fun aPlaylistWhoseTracksDontAllComeIsntTakenForAllItHas() {
+        val client = client(uri(plex))
+        // Its tracks not there (404): not gone, which only the playlist itself not being there says.
+        assertThrows(IOException::class.java) { client.playlist("7") }
+        // Fewer than the server says it has.
+        assertThrows(IOException::class.java) { client.playlist("8") }
+    }
+
+    @Test
     fun aRefusedSignIn() {
         assertThrows(PlexSource.SignInRefused::class.java) { client(uri(plex), sign = "another-token").playlist("5") }
     }
@@ -165,6 +184,20 @@ class PlexClientTest {
         assertArrayEquals(file, to.readBytes())
         assertEquals(file.size.toLong(), progress)
         assertTrue(asked.any { it.startsWith("/library/parts/1/") })
+    }
+
+    @Test
+    fun aDownloadCutShortIsntTakenForTheWholeFileWhereTheServerDoesntSayItsLength() {
+        val spec = TrackSpec.of(PlexSamples.track("1", size = file.size.toLong()))!!
+        val to = temp.newFile("1.part")
+        cutAt = 40_000
+        noLength = true
+        val client = client(uri(plex))
+        // (The playlist says how long it is.)
+        assertThrows(IOException::class.java) { client.download(spec, to) {} }
+        assertEquals(40_000L, to.length())
+        client.download(spec, to) {}
+        assertArrayEquals(file, to.readBytes())
     }
 
     @Test

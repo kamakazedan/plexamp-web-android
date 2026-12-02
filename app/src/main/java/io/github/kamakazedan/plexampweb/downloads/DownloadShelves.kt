@@ -50,11 +50,15 @@ class DownloadShelves(private val root: File, private val clock: () -> Long = Sy
     /** The bytes every server's downloads take. */
     fun bytesUsed(): Long = servers().sumOf { store(it).bytesUsed() }
 
-    /** Places with nothing downloaded in them, gone (a server's whose last playlist was removed, say). */
+    /**
+     * Places with nothing downloaded in them, gone (a server's whose last playlist was
+     * removed, say): not one whose index couldn't be read, which only seems to have nothing.
+     */
     fun sweep() = synchronized(lock) {
         serversDir.listFiles()?.forEach { f -> if (!f.isDirectory || !DownloadStore.SERVER.matches(f.name)) f.deleteRecursively() }
         for (server in servers()) {
-            if (store(server).index().playlists.isEmpty()) remove(server)
+            val store = store(server)
+            if (store.index().playlists.isEmpty() && !store.damaged) remove(server)
         }
         if (!hasOld()) dropOld()
     }
@@ -90,6 +94,7 @@ class DownloadShelves(private val root: File, private val clock: () -> Long = Sy
     /** Downloads from before 0.3.0, gone (or what's left of them, once moved). */
     fun dropOld() = synchronized(lock) {
         File(root, INDEX).delete()
+        File(root, "$INDEX.bak").delete()
         for (dir in OLD_DIRS) File(root, dir).deleteRecursively()
     }
 

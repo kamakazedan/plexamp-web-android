@@ -3,6 +3,33 @@
 What changed in each version of plexamp-web for Android, newest first. The
 version you're running is in **Settings** (long-press the app's icon).
 
+## 0.3.3 - 2026-12-02
+
+### Fixed
+
+- **Downloads deleted when your server answered wrongly for a while**: a
+  playlist the server said was gone, or had lost most of its tracks (as a
+  server can while it scans your library or updates, say), was deleted from
+  the phone with its tracks at the next check. Now it stays as it is till the
+  server says so again an hour or more later. A playlist whose tracks didn't
+  all come from the server stays as it was, and a track the server describes
+  without its file for a while stays on the phone.
+- **Every download deleted if the app couldn't read its list of them**: the
+  app now keeps the list before the last one too, and reads that where the
+  last one can't be read. Where neither can, it deletes nothing.
+- **A track downloaded again could go missing**, were the app stopped just as
+  the new file replaced the old one.
+- **A download cut short could be kept as the whole track** where your server
+  didn't say how big the file is: it's checked against the size the playlist
+  gives. An empty file isn't kept either.
+- **The app could close, stopping the music**, if something unforeseen went
+  wrong as the player asked for one of its files.
+- Smaller things: a file the player hasn't got is no longer asked for at every
+  update; a saved file (a Missing tracks CSV, say) is offered to the save
+  dialog as plain `text/csv`, which some places to save to need; a download the
+  page didn't make itself no longer opens your browser without a tap; and the
+  page can't load `content://` addresses.
+
 ## 0.3.2 - 2026-12-02
 
 ### Fixed

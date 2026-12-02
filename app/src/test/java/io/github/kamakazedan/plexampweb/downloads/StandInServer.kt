@@ -33,11 +33,13 @@ class StandInServer(private val handle: (Exchange) -> Unit) : AutoCloseable {
 
         /**
          * Answers: `body`, or only its first `upTo` bytes (a connection that drops part-way,
-         * as the whole is still said to be coming).
+         * as the whole is still said to be coming, where `length` says how long it is).
          */
-        fun send(status: Int, type: String, body: ByteArray, headers: Map<String, String> = emptyMap(), upTo: Int = body.size) {
+        fun send(status: Int, type: String, body: ByteArray, headers: Map<String, String> = emptyMap(), upTo: Int = body.size, length: Boolean = true) {
             val head = StringBuilder("HTTP/1.1 $status ${REASONS[status] ?: "Status"}\r\n")
-            head.append("Content-Type: $type\r\nContent-Length: ${body.size}\r\nConnection: close\r\n")
+            head.append("Content-Type: $type\r\n")
+            if (length) head.append("Content-Length: ${body.size}\r\n")
+            head.append("Connection: close\r\n")
             for ((name, value) in headers) head.append("$name: $value\r\n")
             head.append("\r\n")
             out.write(head.toString().toByteArray(Charsets.ISO_8859_1))

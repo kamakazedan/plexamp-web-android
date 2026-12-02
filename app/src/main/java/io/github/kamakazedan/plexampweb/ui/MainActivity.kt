@@ -27,7 +27,6 @@ import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -490,6 +489,8 @@ class MainActivity : AppCompatActivity(), PlayerClient.Host, PlayerChrome.Host, 
             // it: neither is a tap on the page.
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = false
+            // (Nor content:// addresses: files you pick to upload come through the file chooser.)
+            allowContentAccess = false
             setSupportMultipleWindows(false)
             javaScriptCanOpenWindowsAutomatically = false
             setGeolocationEnabled(false)
@@ -505,9 +506,10 @@ class MainActivity : AppCompatActivity(), PlayerClient.Host, PlayerChrome.Host, 
         val guiServer = GuiServer(app.gui, base, DownloadServer(app.downloads))
         view.webViewClient = PlayerClient(this, guiServer)
         view.webChromeClient = PlayerChrome(this)
-        view.setDownloadListener { url, _, _, _, _ ->
-            // (A file the page makes itself, a playlist say, comes through the bridge instead.)
-            if (!url.startsWith("blob:")) openOutside(url.toUri(), userAsked = true)
+        view.setDownloadListener { _, _, _, _, _ ->
+            // Nothing: a file the page makes itself (a playlist, say) comes through the bridge
+            // instead. Nothing else opens outside the app without a tap (and a Plex file's
+            // address, with your sign-in in it, never goes to the browser's history).
         }
         val pageBridge = PageBridge(this, app.media, app.downloads, app.updates, lifecycleScope)
         pageBridge.attach(this, view, base)
@@ -707,7 +709,8 @@ class MainActivity : AppCompatActivity(), PlayerClient.Host, PlayerChrome.Host, 
         fileToSave = bytes
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(mime.ifBlank { "application/octet-stream" })
+            // ("text/csv;charset=utf-8" as "text/csv": some places to save to refuse the rest.)
+            .setTypeAndNormalize(mime.ifBlank { "application/octet-stream" })
             .putExtra(Intent.EXTRA_TITLE, name)
         try {
             saveTo.launch(intent)

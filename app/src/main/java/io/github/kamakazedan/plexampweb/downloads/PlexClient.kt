@@ -41,6 +41,9 @@ class PlexClient(
 
     // ---------- playlists ----------
 
+    // (Null only where the server says the playlist itself isn't there. Its tracks not
+    // coming, or fewer of them than the server says it has, is trouble asking: an
+    // IOException, and the playlist's kept as it was.)
     override fun playlist(id: String): FetchedPlaylist? {
         require(DownloadStore.ID.matches(id))
         val info = getJson("/playlists/$id")?.let { firstOf(it, "Metadata") } ?: return null
@@ -48,12 +51,16 @@ class PlexClient(
         val items = JSONArray()
         var start = 0
         while (items.length() < MAX_TRACKS) {
-            val page = getJson("/playlists/$id/items", mapOf("X-Plex-Container-Start" to "$start", "X-Plex-Container-Size" to "$PAGE")) ?: return null
+            val page = getJson("/playlists/$id/items", mapOf("X-Plex-Container-Start" to "$start", "X-Plex-Container-Size" to "$PAGE"))
+                ?: throw IOException("The playlist's tracks couldn't be read.")
             val list = page.optJSONArray("Metadata") ?: JSONArray()
             for (i in 0 until list.length()) list.optJSONObject(i)?.let { items.put(trimmed(it)) }
             start += list.length()
             val total = if (page.has("totalSize")) page.optInt("totalSize") else -1
-            if (list.length() == 0 || (total >= 0 && start >= total) || (total < 0 && list.length() < PAGE)) break
+            if (list.length() == 0 || (total >= 0 && start >= total) || (total < 0 && list.length() < PAGE)) {
+                if (total >= 0 && start < minOf(total, MAX_TRACKS)) throw IOException("The playlist's tracks came short.")
+                break
+            }
         }
         val tracks = (0 until items.length()).mapNotNull { TrackSpec.of(items.getJSONObject(it)) }
         val json = JSONObject().put("playlist", scalars(info)).put("items", items).toString()
@@ -67,15 +74,18 @@ class PlexClient(
         val headers = if (have > 0) mapOf("Range" to "bytes=$have-") else emptyMap()
         net {
             Http.stream(url(connect(), spec.partKey), headers, readTimeoutMs = 60_000) { r ->
+                // (Its size as the server says it now, or, where it doesn't, as it said in the
+                // playlist: a download cut short is never taken for the whole file.)
+                val size = spec.partSize.takeIf { it > 0 }
                 when (r.status) {
-                    200 -> save(r.body, to, append = false, from = 0, total = r.header("Content-Length")?.toLongOrNull(), progress)
+                    200 -> save(r.body, to, append = false, from = 0, total = r.header("Content-Length")?.toLongOrNull() ?: size, progress)
                     206 -> {
                         val range = CONTENT_RANGE.matchEntire(r.header("Content-Range").orEmpty())
                         if (range == null || range.groupValues[1].toLong() != have) {
                             to.delete()
                             throw PlexSource.TrackFailed("The server answered with another part of the file.")
                         }
-                        save(r.body, to, append = true, from = have, total = range.groupValues[3].toLongOrNull(), progress)
+                        save(r.body, to, append = true, from = have, total = range.groupValues[3].toLongOrNull() ?: size, progress)
                     }
                     // (Asked for what's past its end: whole already, or it's changed.)
                     416 -> if (UNSATISFIED.matchEntire(r.header("Content-Range").orEmpty())?.groupValues?.get(1)?.toLongOrNull() != have) {

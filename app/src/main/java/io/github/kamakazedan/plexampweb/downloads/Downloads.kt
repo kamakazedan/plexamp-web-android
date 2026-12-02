@@ -266,9 +266,11 @@ class Downloads(
                 if (prefs.downloadsOwner == account.owner) shelves.adoptOld(account.serverId, account.owner) else shelves.dropOld()
                 prefs.downloadsOwner = null
             }
-            // (Someone else signed in, without signing out first.)
+            // (Someone else signed in, without signing out first. Not those whose index
+            // couldn't be read, which only seem to be nobody's: see DownloadStore.damaged.)
             for (id in shelves.servers()) {
-                if (shelves.store(id).index().owner != DownloadAccount.ownerOf(id, user)) shelves.remove(id)
+                val store = shelves.store(id)
+                if (!store.damaged && store.index().owner != DownloadAccount.ownerOf(id, user)) shelves.remove(id)
             }
             val switched = current != account.serverId
             if (switched) {

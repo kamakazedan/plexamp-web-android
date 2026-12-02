@@ -236,6 +236,8 @@ class GuiUpdaterTest {
         assertTrue("js/extra.js" in outcome.snapshot.files)
         assertFalse("api/health" in outcome.snapshot.files)
         assertFalse("js/none.js" in outcome.snapshot.files)
+        // The player hasn't got it (it answers with its page): it's not asked for again.
+        assertTrue("js/none.js" in outcome.gone)
     }
 
     @Test

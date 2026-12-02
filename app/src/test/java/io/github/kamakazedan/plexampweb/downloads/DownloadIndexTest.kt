@@ -8,7 +8,7 @@ class DownloadIndexTest {
     private val index = DownloadIndex(
         playlists = listOf(
             SavedPlaylist("10", "Road trip", added = 1, tracks = listOf("1", "2", "2"), checkedAt = 5, problem = SavedPlaylist.SPACE),
-            SavedPlaylist("11", "Calm", added = 2, tracks = listOf("2", "3")),
+            SavedPlaylist("11", "Calm", added = 2, tracks = listOf("2", "3"), doubtedAt = 7),
         ),
         tracks = mapOf(
             "1" to SavedTrack("1", "1-a.flac", 1000, "audio/flac", "v1", "/library/metadata/1/thumb/2"),
