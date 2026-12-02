@@ -111,7 +111,7 @@ class Downloads(
                     .put("server", id)
                     .putOpt("name", kept.name)
                     .put("playlists", playlistsOf(other, kept))
-                    .put("tracks", JSONArray(kept.tracks.keys))
+                    .put("tracks", playableOf(kept))
                     .put("syncedAt", kept.syncedAt),
             )
         }
@@ -122,11 +122,16 @@ class Downloads(
             .putOpt("server", server)
             .putOpt("name", index.name)
             .put("playlists", if (store != null) playlistsOf(store, index) else JSONArray())
-            .put("tracks", JSONArray(index.tracks.keys))
+            .put("tracks", playableOf(index))
             .put("syncedAt", index.syncedAt)
             .put("metered", !Connectivity.isUnmetered(context))
             .put("others", others)
     }
+
+    // The tracks that play from the phone: not one that's to be downloaded again, as it isn't as
+    // it was downloaded (see DownloadStore.recheck), which the player plays from the server
+    // meanwhile. (Its playlists still count it: it's on the phone, till the new one's in.)
+    private fun playableOf(index: DownloadIndex) = JSONArray(index.tracks.values.filter { !it.again }.map { it.id })
 
     private fun playlistsOf(store: DownloadStore, index: DownloadIndex): JSONArray {
         val playlists = JSONArray()
@@ -361,7 +366,7 @@ class Downloads(
         val account = given?.takeIf { it.serverId == server } ?: vault.read()?.takeIf { it.serverId == server } ?: return null
         val part = PartRequest.partOf(url, account.uris) ?: return null
         val store = shelves.storeIfAny(server) ?: return null
-        val saved = store.index().tracks.values.firstOrNull { PartRequest.isFileOf(it.version, part) } ?: return null
+        val saved = store.index().tracks.values.firstOrNull { !it.again && PartRequest.isFileOf(it.version, part) } ?: return null
         val file = store.trackFile(saved.file)
         return if (file.isFile) file to saved.mime else null
     }
