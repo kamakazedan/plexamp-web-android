@@ -321,13 +321,19 @@ class Downloads(
     }
 
     /**
-     * A track that wouldn't play from the phone: let go, to be downloaded again. Not another
-     * server's (`server`), which couldn't be till the player's on it again.
+     * A track that wouldn't play from the phone, its file looked at (see DownloadStore.recheck):
+     * never deleted for it. One that isn't there any more, or isn't as it was downloaded, is
+     * downloaded again (on a network downloads may use, as ever), and a damaged one is kept
+     * till then. Not another server's (`server`), which couldn't be till the player's on it again.
      */
-    suspend fun dropTrack(id: String, server: String?) = withContext(Dispatchers.IO) {
+    suspend fun recheck(id: String, server: String?) = withContext(Dispatchers.IO) {
+        require(DownloadStore.ID.matches(id))
         changing.withLock {
             if (server != null && server != current) return@withLock
-            shelves.storeIfAny(current)?.dropTrack(id)
+            val looked = shelves.storeIfAny(current)?.recheck(id) ?: return@withLock
+            if (looked == DownloadStore.Looked.MISSING || looked == DownloadStore.Looked.DAMAGED) {
+                DownloadWorker.schedule(context, settings, restart = false)
+            }
         }
         changed()
     }

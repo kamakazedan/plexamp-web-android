@@ -263,6 +263,27 @@ class DownloadSyncTest {
     }
 
     @Test
+    fun aTrackNotAsItWasDownloadedComesAgainInItsPlace() {
+        add("10")
+        sync()
+        val file = store.trackFile(store.index().tracks.getValue("1").file)
+        // (Looked at as it didn't play, and found damaged: see DownloadStore.recheck.)
+        store.update { it.copy(tracks = it.tracks + ("1" to it.tracks.getValue("1").copy(again = true))) }
+        file.writeBytes(ByteArray(10))
+        later()
+        assertEquals(DownloadSync.Outcome.DONE, sync())
+        assertEquals(listOf("1", "2", "1"), plex.downloads)
+        assertEquals(1000L, file.length())
+        assertEquals(file.name, store.index().tracks.getValue("1").file)
+        assertFalse(store.index().tracks.getValue("1").again)
+        assertEquals(2, File(temp.root, "downloads/tracks").list()!!.size)
+        // Nothing more to do next time.
+        later()
+        sync()
+        assertEquals(3, plex.downloads.size)
+    }
+
+    @Test
     fun aPlaylistAddedMeanwhileComesToo() {
         add("10")
         plex.onDownload = { id -> if (id == "1") add("12") }

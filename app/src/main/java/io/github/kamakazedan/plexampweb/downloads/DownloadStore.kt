@@ -138,12 +138,44 @@ class DownloadStore(private val root: File, private val clock: () -> Long = Syst
         true
     }
 
-    /** A track's file let go (one that didn't play, say): downloaded again at the next sync. */
-    fun dropTrack(id: String) = synchronized(lock) {
-        val old = index.tracks[id] ?: return@synchronized
-        update { it.copy(tracks = it.tracks - id) }
-        trackFile(old.file).delete()
+    /** What a look at a downloaded track's file found (see recheck). */
+    enum class Looked {
+        /** As it was downloaded: left as it is. */
+        INTACT,
+
+        /** Not there any more (taken from the phone's storage, say): to be downloaded again. */
+        MISSING,
+
+        /** Not as it was downloaded (another size, or not audio): downloaded again, and kept till then. */
+        DAMAGED,
+
+        /** Not a track that's downloaded. */
+        NONE,
+    }
+
+    /**
+     * A track that didn't play from the phone, its file looked at. Nothing is deleted for it:
+     * a file that isn't there any more is let go of from the index; one that isn't as it was
+     * downloaded is downloaded again at the next sync, and kept till the new one takes its
+     * place (see commit); one that is, is left as it is (it was its playing that failed, not
+     * the file). Either of the first two: a sync under way goes round again for it.
+     */
+    fun recheck(id: String): Looked = synchronized(lock) {
+        val saved = index.tracks[id] ?: return@synchronized Looked.NONE
+        val file = trackFile(saved.file)
+        val looked = when {
+            !file.isFile -> Looked.MISSING
+            file.length() != saved.bytes || !DownloadRules.looksLike(file, saved.mime) -> Looked.DAMAGED
+            else -> Looked.INTACT
+        }
+        when (looked) {
+            Looked.MISSING -> update { it.copy(tracks = it.tracks - id) }
+            Looked.DAMAGED -> if (!saved.again) update { it.copy(tracks = it.tracks + (id to saved.copy(again = true))) }
+            else -> return@synchronized looked
+        }
         flush()
+        generation++
+        looked
     }
 
     /** Tracks no playlist has any more, gone (and covers no track has). */

@@ -6,7 +6,6 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
-import java.io.InputStream
 
 /**
  * Downloads, as the player's page asks for them, at the player's own address (so its
@@ -69,37 +68,16 @@ class DownloadServer(private val downloads: Downloads) {
                     headers["Content-Range"] = "bytes */$total"
                     WebResourceResponse(mime, null, 416, "Range Not Satisfiable", headers, ByteArrayInputStream(ByteArray(0)))
                 }
+                // (As WebView reads an answer to a request for a part: see RangeStream.)
                 else -> {
                     headers["Content-Range"] = range.contentRange(total)
                     headers["Content-Length"] = "${range.length}"
-                    WebResourceResponse(mime, null, 206, "Partial Content", headers, Slice(file, range))
+                    WebResourceResponse(mime, null, 206, "Partial Content", headers, RangeStream(file, range))
                 }
             }
         } catch (e: IOException) {
             notFound()
         }
-    }
-
-    /** Part of a file, as a stream. */
-    private class Slice(file: File, range: ByteRange) : InputStream() {
-        private val input = FileInputStream(file).also { it.channel.position(range.start) }
-        private var left = range.length
-
-        override fun read(): Int {
-            if (left <= 0) return -1
-            return input.read().also { if (it >= 0) left-- }
-        }
-
-        override fun read(b: ByteArray, off: Int, len: Int): Int {
-            if (left <= 0) return -1
-            val n = input.read(b, off, minOf(len.toLong(), left).toInt())
-            if (n > 0) left -= n
-            return n
-        }
-
-        override fun available(): Int = minOf(input.available().toLong(), left).toInt()
-
-        override fun close() = input.close()
     }
 
     private fun notFound() = WebResourceResponse("text/plain", "utf-8", 404, "Not Found", NO_STORE, ByteArrayInputStream(ByteArray(0)))

@@ -279,6 +279,10 @@
       }),
     forget: () => ask('downloads', 'forget'),
     check: () => ask('downloads', 'check'),
+    // A downloaded track that wouldn't play from the phone: the app looks at
+    // its file, and downloads it again where it isn't as it was (it deletes
+    // nothing for it). `bad` is the same, as players from before 0.41.4 ask.
+    recheck: (track, server) => ask('downloads', 'recheck', { track: String(track), server: str(server) }),
     bad: (track, server) => ask('downloads', 'bad', { track: String(track), server: str(server) }),
     // `fn(state)` each time downloads change: returns what stops it.
     watch: (fn) => {

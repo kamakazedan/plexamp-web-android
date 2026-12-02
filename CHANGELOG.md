@@ -7,6 +7,17 @@ version you're running is in **Settings** (long-press the app's icon).
 
 ### Fixed
 
+- **Downloaded tracks stopped a few seconds in, and were deleted**: when the
+  player asked for the rest of a downloaded track part-way through (as the
+  next track, loaded ahead while the one before played, starts, say), the
+  app answered with the wrong part of the file, so the track stopped after
+  its first few seconds. The player then reported the download as broken,
+  and the app deleted it on the spot, so offline nothing played till you
+  pressed Next. The app now answers with the right part, and never deletes
+  a download because it didn't play: it checks the file, downloads it
+  again only where it isn't as it was downloaded (keeping the one it has
+  till the new one's in), and leaves it alone otherwise. plexamp-web 0.41.4
+  also tries the phone again, and skips on rather than waiting in silence.
 - **Downloads used mobile data**: with **Play downloads** on **Always**, a
   downloaded track could still come from your server over mobile data,
   played just as the app opened, before the player had heard what's on the

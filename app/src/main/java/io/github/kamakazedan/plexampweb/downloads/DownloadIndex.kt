@@ -15,6 +15,11 @@ data class SavedTrack(
     val version: String,
     /** Its album's cover, as the server names it. */
     val cover: String?,
+    /**
+     * Not as it was downloaded (see DownloadStore.recheck): it's downloaded again at the next
+     * sync, and kept till the new file takes its place.
+     */
+    val again: Boolean = false,
 )
 
 /** A playlist kept on the phone. */
@@ -85,7 +90,8 @@ data class DownloadIndex(
                     .put("bytes", t.bytes)
                     .put("mime", t.mime)
                     .put("version", t.version)
-                    .putOpt("cover", t.cover),
+                    .putOpt("cover", t.cover)
+                    .apply { if (t.again) put("again", true) },
             )
         }
         return JSONObject()
@@ -119,7 +125,7 @@ data class DownloadIndex(
             json.optJSONObject("tracks")?.let { saved ->
                 for (id in saved.keys()) {
                     val t = saved.getJSONObject(id)
-                    tracks[id] = SavedTrack(id, t.getString("file"), t.getLong("bytes"), t.getString("mime"), t.getString("version"), t.stringOrNull("cover"))
+                    tracks[id] = SavedTrack(id, t.getString("file"), t.getLong("bytes"), t.getString("mime"), t.getString("version"), t.stringOrNull("cover"), t.optBoolean("again"))
                 }
             }
             val covers = HashMap<String, String>()
