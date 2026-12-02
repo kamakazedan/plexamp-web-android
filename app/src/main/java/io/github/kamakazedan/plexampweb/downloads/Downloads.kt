@@ -111,7 +111,7 @@ class Downloads(
                     .put("server", id)
                     .putOpt("name", kept.name)
                     .put("playlists", playlistsOf(other, kept))
-                    .put("tracks", JSONArray(kept.tracks.keys))
+                    .put("tracks", playableOf(kept))
                     .put("syncedAt", kept.syncedAt),
             )
         }
@@ -122,11 +122,16 @@ class Downloads(
             .putOpt("server", server)
             .putOpt("name", index.name)
             .put("playlists", if (store != null) playlistsOf(store, index) else JSONArray())
-            .put("tracks", JSONArray(index.tracks.keys))
+            .put("tracks", playableOf(index))
             .put("syncedAt", index.syncedAt)
             .put("metered", !Connectivity.isUnmetered(context))
             .put("others", others)
     }
+
+    // The tracks that play from the phone: not one that's to be downloaded again, as it isn't as
+    // it was downloaded (see DownloadStore.recheck), which the player plays from the server
+    // meanwhile. (Its playlists still count it: it's on the phone, till the new one's in.)
+    private fun playableOf(index: DownloadIndex) = JSONArray(index.tracks.values.filter { !it.again }.map { it.id })
 
     private fun playlistsOf(store: DownloadStore, index: DownloadIndex): JSONArray {
         val playlists = JSONArray()
@@ -321,13 +326,19 @@ class Downloads(
     }
 
     /**
-     * A track that wouldn't play from the phone: let go, to be downloaded again. Not another
-     * server's (`server`), which couldn't be till the player's on it again.
+     * A track that wouldn't play from the phone, its file looked at (see DownloadStore.recheck):
+     * never deleted for it. One that isn't there any more, or isn't as it was downloaded, is
+     * downloaded again (on a network downloads may use, as ever), and a damaged one is kept
+     * till then. Not another server's (`server`), which couldn't be till the player's on it again.
      */
-    suspend fun dropTrack(id: String, server: String?) = withContext(Dispatchers.IO) {
+    suspend fun recheck(id: String, server: String?) = withContext(Dispatchers.IO) {
+        require(DownloadStore.ID.matches(id))
         changing.withLock {
             if (server != null && server != current) return@withLock
-            shelves.storeIfAny(current)?.dropTrack(id)
+            val looked = shelves.storeIfAny(current)?.recheck(id) ?: return@withLock
+            if (looked == DownloadStore.Looked.MISSING || looked == DownloadStore.Looked.DAMAGED) {
+                DownloadWorker.schedule(context, settings, restart = false)
+            }
         }
         changed()
     }
@@ -337,6 +348,37 @@ class Downloads(
      * one the player's on), or null where there are none.
      */
     fun storeFor(server: String?): DownloadStore? = shelves.storeIfAny(server ?: current)
+
+    /**
+     * A downloaded track's file, and its type, where `url` asks the server the player's on
+     * for that track's file as it is (see PartRequest) and Play downloads says to play
+     * downloads now. The player plays a download from the phone itself, but one that hasn't
+     * heard what's downloaded yet (just opened, before the app's said, or a player from
+     * before 0.41.4) asks the server: then it comes from the phone all the same, and none
+     * of it over the network. Null otherwise (asked of the server, as ever): only at one of
+     * the addresses the player gave for that server, and only a track downloaded as it is
+     * (one converted isn't that file). Called on WebView's own threads.
+     */
+    fun partOnPhone(url: String): Pair<File, String>? {
+        if (!url.contains(PartRequest.MARK) || !downloadsPlayNow()) return null
+        val server = current ?: return null
+        // (The player gives its account as it opens: till then, the one kept.)
+        val account = given?.takeIf { it.serverId == server } ?: vault.read()?.takeIf { it.serverId == server } ?: return null
+        val part = PartRequest.partOf(url, account.uris) ?: return null
+        val store = shelves.storeIfAny(server) ?: return null
+        val saved = store.index().tracks.values.firstOrNull { !it.again && PartRequest.isFileOf(it.version, part) } ?: return null
+        val file = store.trackFile(saved.file)
+        return if (file.isFile) file to saved.mime else null
+    }
+
+    // Whether Play downloads says to play them now (as the player has it: see its
+    // downloads.js): always, or on mobile data while the phone's on it. (Only offline: the
+    // server's asked while it can be reached.)
+    private fun downloadsPlayNow(): Boolean = when (settings.prefer) {
+        DownloadSettings.ALWAYS -> true
+        DownloadSettings.MOBILE -> !Connectivity.isUnmetered(context)
+        else -> false
+    }
 
     /**
      * Whether `url` is one of the addresses the page has downloads at (see DownloadServer),

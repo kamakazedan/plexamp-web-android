@@ -37,10 +37,11 @@ class GuiServer(private val gui: GuiUpdates, base: String, private val downloads
 
     fun respond(request: WebResourceRequest): WebResourceResponse? {
         if (!request.method.equals("GET", ignoreCase = true)) return null
-        val rel = pathOf(request.url) ?: return null
+        // (Plex, the server itself or through the player's pms/: a downloaded track's file, from the phone.)
+        val rel = pathOf(request.url) ?: return downloads.fromPhone(request)
         if (rel == HANDOFF_PATH) return if (handoffPending) page(HANDOFF_PAGE) else notFound()
         if (rel.startsWith(DOWNLOADS_PATH)) return downloads.respond(request, rel.removePrefix(DOWNLOADS_PATH))
-        if (GuiRefs.isServicePath(rel)) return null
+        if (GuiRefs.isServicePath(rel)) return downloads.fromPhone(request)
         val path = rel.ifEmpty { GuiRefs.INDEX }
         val snapshot = if (request.isForMainFrame && path == GuiRefs.INDEX) {
             gui.current().also { now ->

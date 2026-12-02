@@ -1,5 +1,8 @@
 package io.github.kamakazedan.plexampweb.downloads
 
+import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
 import java.util.Locale
 
 /** How each track is downloaded, how much room that takes, and how much room the phone keeps for itself. */
@@ -55,6 +58,39 @@ object DownloadRules {
         "aif", "aiff" -> "audio/aiff"
         "wma" -> "audio/x-ms-wma"
         else -> "application/octet-stream"
+    }
+
+    /**
+     * Whether a downloaded file begins as a file of its type (`mime`: see mimeOf) does. Only
+     * types that always begin the same way are looked at: anything else (MP3, which may begin
+     * with a little padding, say) is taken as it is.
+     */
+    fun looksLike(file: File, mime: String): Boolean {
+        val head = ByteArray(12)
+        val n = try {
+            FileInputStream(file).use { input ->
+                var got = 0
+                while (got < head.size) {
+                    val r = input.read(head, got, head.size - got)
+                    if (r < 0) break
+                    got += r
+                }
+                got
+            }
+        } catch (e: IOException) {
+            return false
+        }
+        fun text(at: Int, s: String) = n >= at + s.length && String(head, at, s.length, Charsets.ISO_8859_1) == s
+        // (FLAC and AAC tagged as MP3 is, at the start.)
+        return when (mime) {
+            "audio/flac" -> text(0, "fLaC") || text(0, "ID3")
+            "audio/aac" -> text(0, "ID3") || (n >= 2 && head[0] == 0xFF.toByte() && (head[1].toInt() and 0xF6) == 0xF0)
+            "audio/mp4" -> text(4, "ftyp")
+            "audio/ogg" -> text(0, "OggS")
+            "audio/wav" -> text(0, "RIFF")
+            "audio/aiff" -> text(0, "FORM")
+            else -> true
+        }
     }
 
     /** The extension a file as it is gets (its own, from its name on the server), or "bin". */

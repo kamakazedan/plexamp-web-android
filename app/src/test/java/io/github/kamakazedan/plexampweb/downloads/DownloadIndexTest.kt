@@ -12,7 +12,7 @@ class DownloadIndexTest {
         ),
         tracks = mapOf(
             "1" to SavedTrack("1", "1-a.flac", 1000, "audio/flac", "v1", "/library/metadata/1/thumb/2"),
-            "2" to SavedTrack("2", "2-b.mp3", 300, "audio/mpeg", "v2", null),
+            "2" to SavedTrack("2", "2-b.mp3", 300, "audio/mpeg", "v2", null, again = true),
         ),
         covers = mapOf("/library/metadata/1/thumb/2" to "abc"),
         syncedAt = 99,

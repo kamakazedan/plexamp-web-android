@@ -204,9 +204,14 @@ class DownloadSync(
             return (0 until items.length()).mapNotNull { i -> items.optJSONObject(i)?.let(TrackSpec::of) }
         }
 
-        /** Whether a track's to be downloaded: it isn't on the phone, or not as it should be now. */
-        fun needed(spec: TrackSpec, index: DownloadIndex, settings: DownloadSettings, playable: Set<String> = DownloadRules.PLAYABLE): Boolean =
-            index.tracks[spec.id]?.version != DownloadRules.versionOf(spec, settings.quality, playable)
+        /**
+         * Whether a track's to be downloaded: it isn't on the phone, or not as it should be now
+         * (downloaded at another quality, or not as it was downloaded: see DownloadStore.recheck).
+         */
+        fun needed(spec: TrackSpec, index: DownloadIndex, settings: DownloadSettings, playable: Set<String> = DownloadRules.PLAYABLE): Boolean {
+            val saved = index.tracks[spec.id] ?: return true
+            return saved.again || saved.version != DownloadRules.versionOf(spec, settings.quality, playable)
+        }
 
         /** About how many bytes downloading `specs` takes: those needed, each once, but those in `except`. */
         fun bytesFor(

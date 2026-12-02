@@ -110,10 +110,74 @@ class DownloadStoreTest {
         download(store, "1", "new")
         assertFalse(old.exists())
         assertEquals("new", store.trackFile(store.index().tracks.getValue("1").file).readText())
-        // ...and one that didn't play is let go, to come again.
-        store.dropTrack("1")
-        assertTrue(store.index().tracks.isEmpty())
-        assertEquals(0, root.resolve("tracks").list()!!.size)
+    }
+
+    @Test
+    fun aTrackThatDidntPlayIsLookedAtNeverDeleted() {
+        val store = store()
+        store.addPlaylist(playlist("10", "1", "2", "3"), "{}")
+        download(store, "1", "fLaC one")
+        download(store, "2", "fLaC two")
+        download(store, "3", "fLaC three")
+        store.flush()
+        val files = root.resolve("tracks").list()!!.toSet()
+        val fileOf = { id: String -> store.trackFile(store.index().tracks.getValue(id).file) }
+
+        // As it was downloaded: left as it is (its playing failed, not the file).
+        var generation = store.generation
+        assertEquals(DownloadStore.Looked.INTACT, store.recheck("1"))
+        assertEquals("fLaC one", fileOf("1").readText())
+        assertFalse(store.index().tracks.getValue("1").again)
+        assertEquals(generation, store.generation)
+
+        // Not as it was downloaded (another size): kept, and downloaded again at the next sync.
+        fileOf("2").appendText("!")
+        assertEquals(DownloadStore.Looked.DAMAGED, store.recheck("2"))
+        assertTrue(fileOf("2").isFile)
+        assertTrue(store.index().tracks.getValue("2").again)
+        assertTrue(store().index().tracks.getValue("2").again)
+        assertNotEquals(generation, store.generation)
+        val spec = TrackSpec("2", "/library/parts/2/1/file.flac", 8, "flac", 1000, 900, null)
+        assertTrue(DownloadSync.needed(spec, store.index(), DownloadSettings()))
+        // ...or not audio of its type at all.
+        fileOf("1").writeText("<html>  ")
+        assertEquals(DownloadStore.Looked.DAMAGED, store.recheck("1"))
+        assertTrue(store.index().tracks.getValue("1").again)
+
+        // Not there any more (taken from the phone's storage, say): let go of from the index,
+        // to be downloaded again. Nothing else goes.
+        fileOf("3").delete()
+        generation = store.generation
+        assertEquals(DownloadStore.Looked.MISSING, store.recheck("3"))
+        assertEquals(setOf("1", "2"), store.index().tracks.keys)
+        assertEquals(setOf("1", "2"), store().index().tracks.keys)
+        assertNotEquals(generation, store.generation)
+        assertEquals(files - files.first { it.startsWith("3-") }, root.resolve("tracks").list()!!.toSet())
+        assertEquals(DownloadStore.Looked.NONE, store.recheck("3"))
+        assertEquals(DownloadStore.Looked.NONE, store.recheck("9"))
+
+        // Downloaded again: the new file takes the damaged one's place.
+        download(store, "2", "fLaC two")
+        assertFalse(store.index().tracks.getValue("2").again)
+        assertEquals("fLaC two", fileOf("2").readText())
+        assertEquals(DownloadStore.Looked.INTACT, store.recheck("2"))
+    }
+
+    @Test
+    fun aFileIsTakenAsItsTypeAsItBegins() {
+        val f = { text: String -> temp.newFile().apply { writeBytes(text.toByteArray(Charsets.ISO_8859_1)) } }
+        assertTrue(DownloadRules.looksLike(f("fLaC\u0000\u0000\u0000\u0010"), "audio/flac"))
+        assertTrue(DownloadRules.looksLike(f("ID3\u0004\u0000fLaC"), "audio/flac"))
+        assertFalse(DownloadRules.looksLike(f("<html><body>"), "audio/flac"))
+        assertFalse(DownloadRules.looksLike(f(""), "audio/flac"))
+        assertTrue(DownloadRules.looksLike(f("\u0000\u0000\u0000\u0020ftypM4A "), "audio/mp4"))
+        assertTrue(DownloadRules.looksLike(f("OggS\u0000\u0002"), "audio/ogg"))
+        assertTrue(DownloadRules.looksLike(f("RIFF\u0024\u0000\u0000\u0000WAVE"), "audio/wav"))
+        assertTrue(DownloadRules.looksLike(f("\u00ff\u00f1\u0050\u0080"), "audio/aac"))
+        assertFalse(DownloadRules.looksLike(f("\u00ff\u00fb\u0090\u0000"), "audio/aac"))
+        // (An MP3 may begin with a little padding: it's taken as it is.)
+        assertTrue(DownloadRules.looksLike(f("\u0000\u0000\u00ff\u00fb"), "audio/mpeg"))
+        assertFalse(DownloadRules.looksLike(File(temp.root, "not-there"), "audio/flac"))
     }
 
     @Test

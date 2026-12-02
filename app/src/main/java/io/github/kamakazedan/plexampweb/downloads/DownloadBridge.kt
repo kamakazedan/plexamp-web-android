@@ -23,7 +23,9 @@ import org.json.JSONObject
  *     account { serverId, serverName, token, user, uris, device }   the player's sign-in to its server, each time it opens
  *     forget                             signed out
  *     check                              brought up to date now ("Up to date", tapped)
- *     bad { track, server }              a downloaded track that wouldn't play
+ *     recheck { track, server }          a downloaded track that wouldn't play: its file's looked at,
+ *                                        and downloaded again where it isn't as it was (never deleted)
+ *     bad { track, server }              the same, as a player from before 0.41.4 asks it
  *
  * `server` is the server a playlist or track is from (its id): where it's left out (a
  * player from before 0.41.0), the one the player's on.
@@ -64,7 +66,8 @@ class DownloadBridge(
                     )
                     "forget" -> downloads.forget()
                     "check" -> downloads.check()
-                    "bad" -> downloads.dropTrack(msg.getString("track"), msg.stringOrNull("server"))
+                    // ("bad": as a player from before 0.41.4 says it. Nothing's deleted for either.)
+                    "recheck", "bad" -> downloads.recheck(msg.getString("track"), msg.stringOrNull("server"))
                     else -> throw Downloads.Refused("unknown")
                 }
                 reply.put("ok", true).put("state", withContext(Dispatchers.IO) { downloads.state() })
