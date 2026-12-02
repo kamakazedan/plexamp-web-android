@@ -22,28 +22,37 @@ class TokenVault(context: Context) {
     private val file = File(context.noBackupFilesDir, "downloads-account")
     private val lock = Any()
 
+    // What the file holds, once read or written: a read decrypts with the Keystore, so once,
+    // not each time it's asked (as each request for a downloaded track's file does, till the
+    // player gives its account: see Downloads.partOnPhone). Not kept where it couldn't be read.
+    private var held: DownloadAccount? = null
+
     fun read(): DownloadAccount? = synchronized(lock) {
+        held?.let { return@synchronized it }
         if (!file.isFile) return@synchronized null
         try {
             val bytes = file.readBytes()
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key(create = false) ?: return@synchronized null, GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
-            DownloadAccount.fromJson(String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8))
+            DownloadAccount.fromJson(String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8)).also { held = it }
         } catch (e: Exception) {
             null
         }
     }
 
     fun write(account: DownloadAccount) = synchronized(lock) {
+        held = null
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key(create = true))
         val sealed = cipher.doFinal(account.toJson().toByteArray(Charsets.UTF_8))
         file.parentFile?.mkdirs()
         GuiStore.writeAtomically(file, cipher.iv + sealed)
+        held = account
     }
 
     /** Forgotten: the file, and its key. */
     fun clear() = synchronized(lock) {
+        held = null
         file.delete()
         try {
             keyStore().deleteEntry(ALIAS)
