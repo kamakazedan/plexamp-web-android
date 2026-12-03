@@ -27,6 +27,8 @@ concurrency:
 
 jobs:
   device:
+    # (Named after the player it checks, as it shows among a commit's checks.)
+    name: Downloads check, player ${{ inputs.player || 'main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
