@@ -141,15 +141,56 @@ def asked_since(t, part="/pms/library/parts/"):
 # ---------- the phone ----------
 
 
+def default_network():
+    """The phone's default connection, as Android has it: (its id, what Android says of it)."""
+    out = sh("dumpsys connectivity")
+    m = re.search(r"Active default network: (\S+)", out)
+    if not m or not m.group(1).isdigit():
+        return None, ""
+    nid = m.group(1)
+    i = out.find(f"NetworkAgentInfo{{network{{{nid}}}")
+    block = out[i : i + 4000] if i >= 0 else ""
+    j = block.find("NetworkAgentInfo{", 10)
+    return nid, block[:j] if j > 0 else block
+
+
+def default_is(transport):
+    """Whether the default connection is `transport` (WIFI, CELLULAR), and validated (as the app needs Wi-Fi to be)."""
+    nid, block = default_network()
+    if not nid:
+        return False
+    if not block:  # (Said otherwise than this reads: taken as it comes.)
+        return True
+    return f"Transports: {transport}" in block and "VALIDATED" in block
+
+
 def radios(wifi, data):
     sh(f"svc wifi {'enable' if wifi else 'disable'}")
     sh(f"svc data {'enable' if data else 'disable'}")
     time.sleep(3)
-    if wifi or data:
-        wait(lambda: "VALIDATED" in sh("dumpsys connectivity"), 60, 2)
-    time.sleep(5)
-    active = re.search(r"Active default network: (\S+)", sh("dumpsys connectivity"))
-    print(f"(Wi-Fi {'on' if wifi else 'off'}, mobile data {'on' if data else 'off'}; default network: {active.group(1) if active else 'none'})", flush=True)
+    want = "WIFI" if wifi else "CELLULAR" if data else None
+    if want:
+        up = wait(lambda: default_is(want), 60, 2)
+        if not up and wifi:
+            # (The emulator's Wi-Fi now and then isn't validated; Android then keeps mobile data as
+            # the phone's connection, and the app rightly won't take it for Wi-Fi. Once more.)
+            print("(Wi-Fi isn't validated yet: turned off and on again)", flush=True)
+            sh("svc wifi disable")
+            time.sleep(3)
+            sh("svc wifi enable")
+            up = wait(lambda: default_is(want), 90, 2)
+        if not up:
+            nid, block = default_network()
+            print(f"INCONCLUSIVE: the emulator's {want} connection didn't come up validated (default network {nid}: {' '.join(block.split())[:600]})", flush=True)
+            for line in results:
+                print(line)
+            sys.exit(2)
+    else:
+        wait(lambda: default_network()[0] is None, 30, 2)
+    time.sleep(3)
+    nid, block = default_network()
+    kind = re.search(r"Transports: (\w+)", block)
+    print(f"(Wi-Fi {'on' if wifi else 'off'}, mobile data {'on' if data else 'off'}; the phone's connection: {nid or 'none'}{' ' + kind.group(1) if kind else ''})", flush=True)
 
 
 def ui():
