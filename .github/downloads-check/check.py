@@ -204,9 +204,7 @@ def inconclusive(why):
 
 
 def device_reaches_standin():
-    """Whether the phone itself reaches the stand-in over its connection (None where it can't tell)."""
-    if not sh("command -v nc").strip():
-        return None
+    """Whether the phone itself, not the app, reaches the stand-in over its connection now."""
     got = sh(f"printf 'GET / HTTP/1.0\\r\\n\\r\\n' | nc -w 5 10.0.2.2 {PORT} | head -n 1", timeout=20)
     return got.startswith("HTTP/1.") and " 200" in got
 
@@ -496,8 +494,12 @@ start_servers()
 radios(wifi=True, data=True)
 # (The phone itself, not the app, reaching the stand-in over its Wi-Fi before the app's asked to:
 # where it can't, the emulator's Wi-Fi is up in name only.)
-if not wait(lambda: device_reaches_standin() is not False, 30, 3):
-    inconclusive(f"the phone itself doesn't reach the stand-in at 10.0.2.2:{PORT} over its Wi-Fi (connections: {networks()})")
+if sh("command -v nc").strip():
+    if not wait(device_reaches_standin, 30, 3):
+        inconclusive(f"the phone itself doesn't reach the stand-in at 10.0.2.2:{PORT} over its Wi-Fi (connections: {networks()})")
+    print("(the phone itself reaches the stand-in over its Wi-Fi)", flush=True)
+else:
+    print("(no nc on the phone, so only the app tries the stand-in)", flush=True)
 
 step("Setting up: the player's address, and signing in with a server address and token")
 adb("logcat", "-c")
