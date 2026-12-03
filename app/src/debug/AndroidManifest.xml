@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Debug builds only: the player's page can be inspected (see debug/Inspectable.kt). -->
+        <provider
+            android:name=".debug.Inspectable"
+            android:authorities="${applicationId}.inspectable"
+            android:exported="false" />
+    </application>
+</manifest>
