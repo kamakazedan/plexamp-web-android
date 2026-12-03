@@ -16,6 +16,7 @@ import base64
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -36,10 +37,14 @@ TOKEN = "downloads-check-token"
 # with Wi-Fi only, and one that's never downloaded.
 SUNDAY, WORKOUT, LATE = "206", "208", "207"
 
-apk, web, mock_py, work = sys.argv[1:5]
+apk, web_dir, mock_py, work = sys.argv[1:5]
 os.makedirs(work, exist_ok=True)
 STANDIN_LOG = os.path.join(work, "standin.log")
 HERE = os.path.dirname(os.path.abspath(__file__))
+# (A copy the player's served from, so a new version of it can be made: see the end.)
+web = os.path.join(work, "web")
+shutil.rmtree(web, ignore_errors=True)
+shutil.copytree(web_dir, web)
 
 results = []
 
@@ -189,6 +194,7 @@ def restart_app():
 
 
 def shot(name):
+    time.sleep(1.5)  # (what's just changed, drawn)
     png = os.path.join(work, f"{name}.png")
     jpg = os.path.join(work, f"{name}.jpg")
     with open(png, "wb") as f:
@@ -503,6 +509,24 @@ p = page(60)
 shown = in_page(p, "const t = await wait(() => document.querySelector('#tabs .tab[data-tab=playlists]'), 30000); return { tabs: !!t, text: document.body.innerText.slice(0, 200) };") if p else None
 shot("unreachable-open")
 check("the player opens from the phone, not a blank page", shown and shown.get("tabs"), json.dumps(shown) if shown else "no page")
+bar_cover("player out of reach")
+
+
+def bar_cover(where):
+    """The mini player's cover, for the track the player was left on (up to 15 s)."""
+    if not p:
+        return
+    bar = in_page(
+        p,
+        """
+        const img = () => document.querySelector('#player-bar img');
+        await wait(() => img() && img().complete && img().naturalWidth > 0, 15000);
+        const i = img();
+        return { title: document.querySelector('#player-bar')?.innerText.split('\\n').slice(0, 2).join(' / '), img: !!i, ok: !!i && i.complete && i.naturalWidth > 0, src: i ? (i.currentSrc || i.getAttribute('src') || '').replace(/X-Plex-Token=[^&]*/, 'X-Plex-Token=…').slice(0, 200) : null };
+        """,
+    )
+    print(f"(the mini player: {bar})")
+    check(f"{where}: the mini player shows the cover of the track it was left on", bar and bar.get("ok"), json.dumps(bar))
 
 
 def offline_checks(where):
@@ -515,11 +539,14 @@ def offline_checks(where):
         document.querySelector('#tabs .tab[data-tab=playlists]').click();
         const sub = await wait(() => [...document.querySelectorAll('.page-sub')].find((e) => e.textContent.includes('On this phone')), 40000);
         const cards = [...document.querySelectorAll('.grid .card')];
+        // (Each picture, once it's loaded or given up: up to 15 s.)
+        await wait(() => cards.every((c) => { const i = c.querySelector('img'); return !i || (i.complete && i.naturalWidth > 0); }), 15000);
         return {
           sub: !!sub,
           titles: cards.map((c) => c.querySelector('.card-title')?.textContent),
           marked: cards.filter((c) => c.querySelector('downloaded-mark:not([hidden])')).map((c) => c.querySelector('.card-title')?.textContent),
           pictures: cards.map((c) => { const i = c.querySelector('img'); return !!i && i.complete && i.naturalWidth > 0; }),
+          sources: cards.map((c) => { const i = c.querySelector('img'); return i ? (i.currentSrc || i.getAttribute('src') || '').replace(/X-Plex-Token=[^&]*/, 'X-Plex-Token=…').slice(0, 200) : 'no img'; }),
           banner: (() => { const b = document.querySelector('#banner'); return b && !b.hidden && b.getClientRects().length ? b.innerText : ''; })(),
         };
         """,
@@ -563,6 +590,7 @@ p = page(60)
 shown = in_page(p, "const t = await wait(() => document.querySelector('#tabs .tab[data-tab=playlists]'), 30000); return { tabs: !!t, text: document.body.innerText.slice(0, 200) };") if p else None
 shot("offline-open")
 check("offline: the player opens from the phone, not a blank page", shown and shown.get("tabs"), json.dumps(shown) if shown else "no page")
+bar_cover("offline")
 offline_checks("offline")
 applog(30)
 
@@ -581,6 +609,26 @@ if p:
     shot("back-online")
 applog(40)
 standin_tail()
+
+# (Each fix to the player reaches the phone this way: Settings › About's Check for
+# updates, as the app does by itself on Wi-Fi when it opens and every few hours.)
+step("A new version of the player, found with Check for updates in Settings › About")
+if p:
+    plex_js = os.path.join(web, "js", "plex.js")
+    code = open(plex_js, encoding="utf-8").read()
+    NEW_VERSION = "0.41.99"
+    changed = re.sub(r"(APP_INFO = \{[^}]*version: ')[^']+(')", lambda m: m.group(1) + NEW_VERSION + m.group(2), code, count=1)
+    open(plex_js, "w", encoding="utf-8").write(changed)
+    print(f"(the stand-in player's version is now {NEW_VERSION}: {changed != code})")
+    try:
+        answer = p.js("(async () => { const m = await import('./js/androidapp.js'); return await m.checkForUpdates(); })()")
+    except RuntimeError as e:  # (the page reloads onto the new version as it asks)
+        answer = f"the page went to the new version as it asked ({e})"
+    print(f"(Check for updates: {answer})")
+    version = lambda: in_page(p, "const m = await import('./js/plex.js'); return m.APP_INFO.version;")
+    moved = wait(lambda: version() == NEW_VERSION, 120, 3)
+    check("Check for updates finds the player's new version, and the page moves to it straight away", moved, f"the page is on {version()}; Check for updates said {answer}")
+    shot("new-version")
 
 step("Signing out in the player")
 if p:

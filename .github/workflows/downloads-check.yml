@@ -8,6 +8,10 @@ name: Downloads check
 # Run workflow, and on pull requests that change downloads or the player's bridge.
 on:
   workflow_dispatch:
+    inputs:
+      player:
+        description: "The player (plexamp-web) to check the app with: a branch, tag or commit"
+        default: main
   push:
     branches: [claude/project-thread-wuz80k]
 
@@ -27,10 +31,11 @@ jobs:
         with:
           persist-credentials: false
 
-      # The player the app saves, and its mock Plex server.
+      # The player the app saves, and its mock Plex server (main's, or the one asked for).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kamakazedan/plexamp-web
+          ref: ${{ inputs.player || 'main' }}
           path: plexamp-web
           persist-credentials: false
 
