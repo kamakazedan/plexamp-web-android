@@ -1,16 +1,18 @@
 name: Downloads check
-# (Which player each run checked the app with, in the list of runs.)
-run-name: Downloads check with the player at ${{ inputs.player || 'main' }}
+# (In the list of runs: a pull request's title, or which player a run by hand checked the app with.)
+run-name: "${{ github.event_name == 'pull_request' && format('Downloads check: {0}', github.event.pull_request.title) || format('Downloads check with the player at {0}', inputs.player || 'main') }}"
 
 # The app on an Android 15 emulator, as on a phone: set up with a stand-in player
 # (plexamp-web's own files, in front of its mock Plex server), a playlist
 # downloaded, then played on Wi-Fi, on mobile data, opened again on mobile data,
 # with the player out of reach, with no connection at all, and back online; then
 # a new version of the player, and signing out (see
-# .github/downloads-check/check.py). About 8 minutes, by hand only: Actions ›
-# Downloads check › Run workflow, with the player to check the app with (main,
-# or a plexamp-web branch with a change to try on the phone).
+# .github/downloads-check/check.py). About 8 minutes. On every pull request,
+# with the player at main; and by hand: Actions › Downloads check › Run workflow,
+# with the player to check the app with (main, or a plexamp-web branch with a
+# change to try on the phone).
 on:
+  pull_request:
   workflow_dispatch:
     inputs:
       player:
@@ -20,7 +22,7 @@ on:
 permissions:
   contents: read
 
-# (Runs with different players don't stop each other.)
+# (Runs with different players don't stop each other; a pull request's newer push stops its older run.)
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.player }}
   cancel-in-progress: true
@@ -88,5 +90,8 @@ jobs:
             .github/downloads-check/start-emulator.sh
             status=0
             check "$RUNNER_TEMP/check-again" || status=$?
+            if [ "$status" = 2 ]; then
+              echo "::error::The emulator's connection didn't come up as a phone's would, twice: that's the emulator, not the app. Re-run this check."
+            fi
           fi
           exit "$status"
