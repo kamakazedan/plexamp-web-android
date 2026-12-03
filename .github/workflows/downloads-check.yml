@@ -1,4 +1,6 @@
 name: Downloads check
+# (Which player each run checked the app with, in the list of runs.)
+run-name: Downloads check with the player at ${{ inputs.player || 'main' }}
 
 # The app on an Android 15 emulator, as on a phone: set up with a stand-in player
 # (plexamp-web's own files, in front of its mock Plex server), a playlist
