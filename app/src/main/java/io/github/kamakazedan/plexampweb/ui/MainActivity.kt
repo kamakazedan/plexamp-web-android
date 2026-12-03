@@ -479,7 +479,7 @@ class MainActivity : AppCompatActivity(), PlayerClient.Host, PlayerChrome.Host, 
                 setStatus(if (outcome is GuiUpdater.Outcome.Failed) problem(outcome) else getString(R.string.prepare_offline))
                 button(ui.primary, R.string.prepare_try_again) { showPreparing() }
                 button(ui.tertiary, R.string.signin_other_player) { showAddress() }
-                if ((outcome as? GuiUpdater.Outcome.Failed)?.reason == GuiUpdater.Reason.UNREACHABLE) app.netBlock.failed()
+                if ((outcome as? GuiUpdater.Outcome.Failed)?.reason == GuiUpdater.Reason.UNREACHABLE) app.netBlock.failed(asked = true)
             }
         }
     }
@@ -626,9 +626,9 @@ class MainActivity : AppCompatActivity(), PlayerClient.Host, PlayerChrome.Host, 
 
     // ---------- the phone blocking the app's connection ----------
 
-    /** A request of the app's own got no answer (`reach`, what it met): found out whether that's the phone. */
+    /** A request of the app's own, from a tap, got no answer (`reach`, what it met): found out whether that's the phone. */
     private fun noAnswer(reach: NetBlock.Reach) {
-        if (reach != NetBlock.Reach.ANSWERED) app.netBlock.failed(refused = reach == NetBlock.Reach.REFUSED)
+        if (reach != NetBlock.Reach.ANSWERED) app.netBlock.failed(refused = reach == NetBlock.Reach.REFUSED, asked = true)
     }
 
     /**

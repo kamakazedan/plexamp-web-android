@@ -47,12 +47,13 @@ class BlockWatch(
 
     /**
      * A request failed for want of the connection: found out whether that's the phone,
-     * unless that's being found out, or was just now. `refused`: the phone refused it
-     * outright, which is found out at once.
+     * unless that's being found out, or was in the last minute, or it says so already
+     * (`recheck` finds out again then). `refused`, the phone refused it outright, and
+     * `asked`, it was a tap's (signing in, say), are found out at once.
      */
-    fun failed(refused: Boolean = false) {
-        if (!watching || checking?.isActive == true) return
-        if (!refused && SystemClock.elapsedRealtime() - checkedAt < MIN_GAP_MS) return
+    fun failed(refused: Boolean = false, asked: Boolean = false) {
+        if (!watching || _blocked.value || checking?.isActive == true) return
+        if (!refused && !asked && SystemClock.elapsedRealtime() - checkedAt < MIN_GAP_MS) return
         check()
     }
 
@@ -132,8 +133,8 @@ class BlockWatch(
         const val PLEX_TV = "https://plex.tv/"
         const val PROBE_TIMEOUT_MS = 8000
 
-        /** Between checks a failed request asks for: the player asks its server every 30 s while it can't reach it. */
-        const val MIN_GAP_MS = 20_000L
+        /** Between checks the page's failed requests ask for: it asks its server every 30 s while it can't reach it. */
+        const val MIN_GAP_MS = 60_000L
 
         /** Before asking again, to be sure: time for Android to check the connection, where it's asked to. */
         const val CONFIRM_LIKELY_MS = 6000L
