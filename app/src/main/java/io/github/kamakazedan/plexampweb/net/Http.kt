@@ -26,6 +26,14 @@ object Http {
 
     class TooLarge : IOException("The answer was larger than expected.")
 
+    /**
+     * The phone refused the request before it left: Android throws SecurityException,
+     * not an IOException, where an app's look-up is refused for want of its network
+     * permission (some phones take it away to block an app), which callers expecting a
+     * failed connection wouldn't catch.
+     */
+    class Blocked(cause: SecurityException) : IOException("The phone refused the app's request.", cause)
+
     /** An answer read as it comes (a track's file, say): see stream. */
     class Streamed(val status: Int, private val conn: HttpURLConnection, val body: InputStream) {
         fun header(name: String): String? = conn.getHeaderField(name)
@@ -58,6 +66,9 @@ object Http {
         } catch (e: IOException) {
             conn.disconnect()
             throw e
+        } catch (e: SecurityException) {
+            conn.disconnect()
+            throw Blocked(e)
         }
     }
 
@@ -77,6 +88,9 @@ object Http {
             val status = conn.responseCode
             val body = (if (status >= 400) conn.errorStream else conn.inputStream) ?: ByteArrayInputStream(ByteArray(0))
             return body.use { read(Streamed(status, conn, it)) }
+        } catch (e: SecurityException) {
+            conn.disconnect()
+            throw Blocked(e)
         } catch (e: Throwable) {
             conn.disconnect()
             throw e

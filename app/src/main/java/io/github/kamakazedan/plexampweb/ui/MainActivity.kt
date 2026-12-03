@@ -9,6 +9,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewGroup
@@ -18,6 +20,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.widget.FrameLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
@@ -49,6 +52,7 @@ import io.github.kamakazedan.plexampweb.gui.GuiUpdater
 import io.github.kamakazedan.plexampweb.gui.NewVersion
 import io.github.kamakazedan.plexampweb.media.MediaBridge
 import io.github.kamakazedan.plexampweb.net.Connectivity
+import io.github.kamakazedan.plexampweb.net.NetBlock
 import io.github.kamakazedan.plexampweb.player.GuiServer
 import io.github.kamakazedan.plexampweb.player.Handoff
 import io.github.kamakazedan.plexampweb.player.PageBridge
@@ -60,6 +64,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -109,6 +114,9 @@ class MainActivity : AppCompatActivity(), PlayerClient.Host, PlayerChrome.Host, 
     /** The version the player's being reloaded onto, till its page starts. */
     private var reloadingTo: String? = null
 
+    /** Saying the phone's blocking the app's connection, with a button to its settings. */
+    private var blockNotice: Snackbar? = null
+
     // (Downloads' progress shows in a notification: asked once, when the first starts.)
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
@@ -157,6 +165,19 @@ class MainActivity : AppCompatActivity(), PlayerClient.Host, PlayerChrome.Host, 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { app.gui.updated.collect { if (!checkAsked) useNewVersion() } }
         }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // (Found out again first, where it said so: it may have been lifted meanwhile,
+                // in the app's settings, say.)
+                app.netBlock.recheckNow()
+                launch { app.netBlock.blocked.collect { showBlocked(it) } }
+                // While it says so, found out again every so often, so it clears by itself.
+                while (true) {
+                    delay(BLOCK_RECHECK_MS)
+                    app.netBlock.recheck()
+                }
+            }
+        }
         downloadsWanted = savedInstanceState == null && intent?.action == ACTION_SHOW_DOWNLOADS
         route()
     }
@@ -170,6 +191,7 @@ class MainActivity : AppCompatActivity(), PlayerClient.Host, PlayerChrome.Host, 
 
     override fun onStart() {
         super.onStart()
+        app.netBlock.watching = true
         touched = false
         app.gui.checkSoon()
         // (Saved while the app was out of sight, by the background check or Settings' button.)
@@ -189,6 +211,11 @@ class MainActivity : AppCompatActivity(), PlayerClient.Host, PlayerChrome.Host, 
     override fun onResume() {
         super.onResume()
         pinPokes.trySend(Unit)
+    }
+
+    override fun onStop() {
+        app.netBlock.watching = false
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -281,7 +308,10 @@ class MainActivity : AppCompatActivity(), PlayerClient.Host, PlayerChrome.Host, 
             when (result) {
                 is PlayerCheck.Result.Found -> confirmPlayer(address, result.base)
                 is PlayerCheck.Result.Unencrypted -> ui.addressLayout.error = getString(R.string.problem_downgrade, result.to)
-                is PlayerCheck.Result.Problem -> ui.addressLayout.error = getString(result.message, result.code)
+                is PlayerCheck.Result.Problem -> {
+                    ui.addressLayout.error = getString(result.message, result.code)
+                    result.reach?.let { noAnswer(it) }
+                }
             }
         }
     }
@@ -344,8 +374,13 @@ class MainActivity : AppCompatActivity(), PlayerClient.Host, PlayerChrome.Host, 
                 plex.createPin()
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: PlexSignIn.Refused) {
+                signInIdle(getString(R.string.signin_refused, e.status))
+                return@launch
             } catch (e: Exception) {
-                signInIdle(R.string.signin_unreachable)
+                if (BuildConfig.DEBUG) Log.i(TAG, "plex.tv: $e")
+                signInIdle(getString(R.string.signin_unreachable))
+                noAnswer(NetBlock.reachOf(e))
                 return@launch
             }
             val pending = Prefs.PendingPin(pin.id, System.currentTimeMillis())
@@ -411,10 +446,12 @@ class MainActivity : AppCompatActivity(), PlayerClient.Host, PlayerChrome.Host, 
         setStatus(getString(status))
     }
 
-    private fun signInIdle(@StringRes status: Int) {
+    private fun signInIdle(@StringRes status: Int) = signInIdle(getString(status))
+
+    private fun signInIdle(status: String) {
         ui.progress.isVisible = false
         ui.primary.isEnabled = true
-        setStatus(getString(status))
+        setStatus(status)
     }
 
     // ---------- saving the player ----------
@@ -442,6 +479,7 @@ class MainActivity : AppCompatActivity(), PlayerClient.Host, PlayerChrome.Host, 
                 setStatus(if (outcome is GuiUpdater.Outcome.Failed) problem(outcome) else getString(R.string.prepare_offline))
                 button(ui.primary, R.string.prepare_try_again) { showPreparing() }
                 button(ui.tertiary, R.string.signin_other_player) { showAddress() }
+                if ((outcome as? GuiUpdater.Outcome.Failed)?.reason == GuiUpdater.Reason.UNREACHABLE) app.netBlock.failed(asked = true)
             }
         }
     }
@@ -582,6 +620,43 @@ class MainActivity : AppCompatActivity(), PlayerClient.Host, PlayerChrome.Host, 
 
     override fun onPlayerLoadFailed() {
         if (app.gui.current() == null && screen == Screen.PLAYER) showPreparing()
+    }
+
+    override fun onNetworkError(refused: Boolean) = app.netBlock.failed(refused)
+
+    // ---------- the phone blocking the app's connection ----------
+
+    /** A request of the app's own, from a tap, got no answer (`reach`, what it met): found out whether that's the phone. */
+    private fun noAnswer(reach: NetBlock.Reach) {
+        if (reach != NetBlock.Reach.ANSWERED) app.netBlock.failed(refused = reach == NetBlock.Reach.REFUSED, asked = true)
+    }
+
+    /**
+     * Says the phone's blocking the app's connection, with a button to the app's settings
+     * (where phones keep its data switches), till it isn't. Over the player, only a while
+     * (and again as the app's opened): downloads still play, and their controls are there.
+     */
+    private fun showBlocked(blocked: Boolean) {
+        if (!blocked) {
+            blockNotice?.dismiss()
+            blockNotice = null
+            return
+        }
+        if (blockNotice?.isShownOrQueued == true) return
+        val notice = Snackbar.make(ui.root, R.string.blocked_notice, if (screen == Screen.PLAYER) BLOCK_NOTICE_MS else Snackbar.LENGTH_INDEFINITE)
+            .setAction(R.string.blocked_settings) { openAppSettings() }
+        // (Two sentences: more than a snackbar's two lines on a narrow phone.)
+        notice.view.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.maxLines = 4
+        notice.show()
+        blockNotice = notice
+    }
+
+    private fun openAppSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        } catch (e: ActivityNotFoundException) {
+            toast(R.string.player_no_app)
+        }
     }
 
     override fun onRendererGone(view: WebView) {
@@ -771,6 +846,8 @@ class MainActivity : AppCompatActivity(), PlayerClient.Host, PlayerChrome.Host, 
         /** Opens the player's Settings › Downloads (the downloads' notification). */
         const val ACTION_SHOW_DOWNLOADS = "io.github.kamakazedan.plexampweb.SHOW_DOWNLOADS"
 
+        private const val TAG = "MainActivity"
+
         /** The player's page for downloads (listed in plexamp-web's docs/android-app.md). */
         private const val DOWNLOADS_ROUTE = "/settings/downloads"
 
@@ -778,5 +855,11 @@ class MainActivity : AppCompatActivity(), PlayerClient.Host, PlayerChrome.Host, 
         private const val PIN_TTL_MS = 15 * 60 * 1000L
         private const val PIN_POLL_MS = 2000L
         private const val UPDATE_NOTICE_MS = 10_000
+
+        /** How long the player shows that the phone's blocking the app (it's shown again as the app's opened). */
+        private const val BLOCK_NOTICE_MS = 15_000
+
+        /** How often it's found out again while the phone's blocking the app, so the notice goes once it isn't. */
+        private const val BLOCK_RECHECK_MS = 30_000L
     }
 }

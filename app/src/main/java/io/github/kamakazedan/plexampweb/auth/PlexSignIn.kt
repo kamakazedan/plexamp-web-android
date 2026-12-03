@@ -26,6 +26,9 @@ class PlexSignIn(private val clientId: String) {
     /** The PIN has expired, or plex.tv doesn't know it. */
     class PinGone : IOException("The sign-in has expired.")
 
+    /** plex.tv answered, with an error: `status`, its HTTP status. */
+    class Refused(val status: Int) : IOException("plex.tv answered $status")
+
     private val headers: Map<String, String>
         get() = mapOf(
             "Accept" to "application/json",
@@ -45,7 +48,7 @@ class PlexSignIn(private val clientId: String) {
             headers = headers + ("Content-Type" to "application/x-www-form-urlencoded"),
             body = "strong=true".toByteArray(),
         )
-        if (res.status !in 200..299) throw IOException("plex.tv answered ${res.status}")
+        if (res.status !in 200..299) throw Refused(res.status)
         val json = JSONObject(res.text())
         Pin(json.getLong("id"), json.getString("code"))
     }
@@ -69,7 +72,7 @@ class PlexSignIn(private val clientId: String) {
         when (res.status) {
             in 200..299 -> JSONObject(res.text()).stringOrNull("authToken")
             404, 410 -> throw PinGone()
-            else -> throw IOException("plex.tv answered ${res.status}")
+            else -> throw Refused(res.status)
         }
     }
 

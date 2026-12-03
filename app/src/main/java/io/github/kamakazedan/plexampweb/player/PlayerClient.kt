@@ -2,6 +2,7 @@ package io.github.kamakazedan.plexampweb.player
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.Log
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -9,6 +10,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.net.toUri
+import io.github.kamakazedan.plexampweb.BuildConfig
+import io.github.kamakazedan.plexampweb.net.NetBlock
 
 /**
  * The player's WebView: its own files come from the saved copy (GuiServer), it stays
@@ -31,6 +34,9 @@ class PlayerClient(private val host: Host, private val server: GuiServer) : WebV
 
         /** The player's page couldn't load (not saved, and no connection). */
         fun onPlayerLoadFailed()
+
+        /** A request of the page's got no answer: `refused`, the phone refused it. */
+        fun onNetworkError(refused: Boolean)
 
         /** The WebView's page was stopped by Android (out of memory, say), so the WebView can't be used again. */
         fun onRendererGone(view: WebView)
@@ -77,6 +83,12 @@ class PlayerClient(private val host: Host, private val server: GuiServer) : WebV
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
         if (request.isForMainFrame && server.pathOf(request.url) != null) host.onPlayerLoadFailed()
+        val scheme = request.url.scheme
+        if (scheme != "http" && scheme != "https") return
+        val refused = NetBlock.refusedInWebView(error.description)
+        // (In test builds only: the address is yours.)
+        if (BuildConfig.DEBUG) Log.i(TAG, "${request.url.host}: ${error.errorCode} ${error.description}")
+        if (refused || error.errorCode in NO_ANSWER) host.onNetworkError(refused)
     }
 
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -89,5 +101,12 @@ class PlayerClient(private val host: Host, private val server: GuiServer) : WebV
         val path = server.pathOf(uri) ?: return null
         if (path == GuiServer.HANDOFF_PATH) return null
         return uri.fragment?.takeIf { it.startsWith("/") }
+    }
+
+    private companion object {
+        const val TAG = "PlayerClient"
+
+        /** WebView's errors for a request nothing answered: no address for the name, no connection, or no reply in time. */
+        val NO_ANSWER = setOf(WebViewClient.ERROR_HOST_LOOKUP, WebViewClient.ERROR_CONNECT, WebViewClient.ERROR_TIMEOUT)
     }
 }

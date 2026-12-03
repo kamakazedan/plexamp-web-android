@@ -4,7 +4,7 @@ plugins {
 }
 
 // The app's version. CI checks it matches the newest entry in CHANGELOG.md.
-val appVersion = "0.3.3"
+val appVersion = "0.3.4"
 
 android {
     namespace = "io.github.kamakazedan.plexampweb"
