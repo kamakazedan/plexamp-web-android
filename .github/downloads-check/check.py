@@ -11,10 +11,12 @@ Android shows, from adb.
 
 Prints PASS, FAIL and NOTE lines, screenshots (small JPEGs, as base64 between BEGIN
 and END lines) and the app's log, and exits 1 where any check failed, or 2
-(INCONCLUSIVE) where the emulator's connection wouldn't come up as a step needed.
+(INCONCLUSIVE) where the emulator isn't as a phone would be, its connection not up
+as a step needs (the workflow then starts again, once, on a fresh emulator).
 
     check.py APK WEB_DIR MOCK_PLEX_PY WORK_DIR
 """
+import atexit
 import base64
 import json
 import os
@@ -114,7 +116,7 @@ def start_servers():
     print(f"(the player and the mock Plex server are {'up' if up else 'NOT up'})", flush=True)
 
 
-def stop_servers():
+def stop_servers(say=True):
     for name in ("standin", "mock"):
         p = procs.pop(name, None)
         if p:
@@ -123,7 +125,11 @@ def stop_servers():
                 p.wait(10)
             except subprocess.TimeoutExpired:
                 p.kill()
-    print("(the player and the mock Plex server are stopped: out of reach)", flush=True)
+    if say:
+        print("(the player and the mock Plex server are stopped: out of reach)", flush=True)
+
+
+atexit.register(stop_servers, say=False)
 
 
 def asked_since(t, part="/pms/library/parts/"):
@@ -158,7 +164,7 @@ def default_network():
 
 def validated(block):
     """Whether Android has a connection as working now (its capabilities, not its history)."""
-    caps = re.search(r"Capabilities: (\S+)", block)
+    caps = re.search(r"Capabilities: ([A-Z_&]+)", block)
     return bool(caps) and "VALIDATED" in caps.group(1).split("&")
 
 
@@ -186,6 +192,25 @@ def networks():
     return "; ".join(seen.values()) or "none"
 
 
+def inconclusive(why):
+    """The emulator isn't as a phone would be, so the check can't go on: not the app's doing (exit 2,
+    and the workflow starts again on a fresh emulator). Where a check had already failed, that
+    stands (exit 1), and nothing's tried again."""
+    print(f"INCONCLUSIVE: {why}", flush=True)
+    for line in results:
+        print(line)
+    stop_servers(say=False)
+    sys.exit(1 if any(line.startswith("FAIL") for line in results) else 2)
+
+
+def device_reaches_standin():
+    """Whether the phone itself reaches the stand-in over its connection (None where it can't tell)."""
+    if not sh("command -v nc").strip():
+        return None
+    got = sh(f"printf 'GET / HTTP/1.0\\r\\n\\r\\n' | nc -w 5 10.0.2.2 {PORT} | head -n 1", timeout=20)
+    return got.startswith("HTTP/1.") and " 200" in got
+
+
 def radios(wifi, data):
     sh(f"svc wifi {'enable' if wifi else 'disable'}")
     sh(f"svc data {'enable' if data else 'disable'}")
@@ -204,10 +229,7 @@ def radios(wifi, data):
             up = wait(lambda: default_is(want), 90, 2)
         if not up:
             wifi_says = " ".join(sh("cmd wifi status").split())[:500]
-            print(f"INCONCLUSIVE: the emulator's {want} connection didn't come up validated (connections: {networks()}; Wi-Fi: {wifi_says})", flush=True)
-            for line in results:
-                print(line)
-            sys.exit(2)
+            inconclusive(f"the emulator's {want} connection didn't come up validated (connections: {networks()}; Wi-Fi: {wifi_says})")
     else:
         wait(lambda: default_network()[0] is None, 30, 2)
     time.sleep(3)
@@ -469,17 +491,13 @@ def bar_cover(where):
 
 step("The app, the player and its Plex server")
 print(sh("dumpsys webviewupdate | grep -i -m3 -E 'current webview package|version'"))
-# (Android tries each connection reaches the internet before it counts it as working, and the
-# app downloads only on Wi-Fi that does. The emulator's Wi-Fi now and then never gets through
-# that try, though a phone on working Wi-Fi gets through at once, and Android then keeps mobile
-# data as the phone's connection. So here each connection counts as working once it's up: set
-# before they come up again, as Android reads it then. Turning one off is seen as on a phone.)
-sh("settings put global captive_portal_mode 0")
-print(f"(captive_portal_mode {sh('settings get global captive_portal_mode').strip()}: each connection counts as working once it's up)")
-radios(wifi=False, data=False)
 adb("install", "-r", "-g", apk, timeout=300)
 start_servers()
 radios(wifi=True, data=True)
+# (The phone itself, not the app, reaching the stand-in over its Wi-Fi before the app's asked to:
+# where it can't, the emulator's Wi-Fi is up in name only.)
+if not wait(lambda: device_reaches_standin() is not False, 30, 3):
+    inconclusive(f"the phone itself doesn't reach the stand-in at 10.0.2.2:{PORT} over its Wi-Fi (connections: {networks()})")
 
 step("Setting up: the player's address, and signing in with a server address and token")
 adb("logcat", "-c")
@@ -720,5 +738,5 @@ for line in results:
     print(line)
 if reloads:
     print(f"(the page reloaded under the check {len(reloads)} time(s): {reloads})")
-stop_servers()
+stop_servers(say=False)
 sys.exit(1 if any(line.startswith("FAIL") for line in results) else 0)

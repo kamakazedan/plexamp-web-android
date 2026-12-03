@@ -67,8 +67,24 @@ jobs:
       - name: Start an Android 15 emulator
         run: .github/downloads-check/start-emulator.sh
 
+      # (It stops INCONCLUSIVE, exit 2, where the emulator isn't as a phone would be: its Wi-Fi up
+      # in name only, now and then on these machines. That's not the app's doing, so it starts
+      # again, once, on a fresh emulator. A check that fails, exit 1, is never tried again.)
       - name: Check
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          "$RUNNER_TEMP/venv/bin/python" .github/downloads-check/check.py \
-            app/build/outputs/apk/debug/app-debug.apk plexamp-web/web plexamp-web/dev/mock-plex.py "$RUNNER_TEMP/check"
+          check() {
+            "$RUNNER_TEMP/venv/bin/python" .github/downloads-check/check.py \
+              app/build/outputs/apk/debug/app-debug.apk plexamp-web/web plexamp-web/dev/mock-plex.py "$1"
+          }
+          status=0
+          check "$RUNNER_TEMP/check" || status=$?
+          if [ "$status" = 2 ]; then
+            echo "::warning::The emulator's connection wasn't as a phone's would be: once more, on a fresh emulator"
+            adb emu kill || true
+            for _ in $(seq 1 30); do pgrep -f qemu-system > /dev/null || break; sleep 2; done
+            .github/downloads-check/start-emulator.sh
+            status=0
+            check "$RUNNER_TEMP/check-again" || status=$?
+          fi
+          exit "$status"
