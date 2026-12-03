@@ -156,6 +156,12 @@ def default_network():
     return nid, block[:j] if j > 0 else block
 
 
+def validated(block):
+    """Whether Android has a connection as working now (its capabilities, not its history)."""
+    caps = re.search(r"Capabilities: (\S+)", block)
+    return bool(caps) and "VALIDATED" in caps.group(1).split("&")
+
+
 def default_is(transport):
     """Whether the default connection is `transport` (WIFI, CELLULAR), and validated (as the app needs Wi-Fi to be)."""
     nid, block = default_network()
@@ -163,7 +169,21 @@ def default_is(transport):
         return False
     if not block:  # (Said otherwise than this reads: taken as it comes.)
         return True
-    return f"Transports: {transport}" in block and "VALIDATED" in block
+    return f"Transports: {transport}" in block and validated(block)
+
+
+def networks():
+    """Each connection Android has, in short (for when one won't come up)."""
+    out = sh("dumpsys connectivity")
+    seen = {}
+    for m in re.finditer(r"NetworkAgentInfo\{network\{(\d+)\}", out):
+        block = out[m.start() : m.start() + 4000]
+        j = block.find("NetworkAgentInfo{", 10)
+        block = block[:j] if j > 0 else block
+        ni = re.search(r"ni\{([^}]*)\}", block)
+        kind = re.search(r"Transports: (\w+)", block)
+        seen.setdefault(m.group(1), f"{m.group(1)} {kind.group(1) if kind else '?'} ({' '.join((ni.group(1) if ni else '?').split())}, {'validated' if validated(block) else 'not validated'})")
+    return "; ".join(seen.values()) or "none"
 
 
 def radios(wifi, data):
@@ -174,16 +194,17 @@ def radios(wifi, data):
     if want:
         up = wait(lambda: default_is(want), 60, 2)
         if not up and wifi:
-            # (The emulator's Wi-Fi now and then isn't validated; Android then keeps mobile data as
-            # the phone's connection, and the app rightly won't take it for Wi-Fi. Once more.)
-            print("(Wi-Fi isn't validated yet: turned off and on again)", flush=True)
+            # (Once more, and joined by name, should the emulator's Wi-Fi not have joined its network.)
+            print(f"(Wi-Fi isn't the phone's connection yet: turned off and on again; {networks()})", flush=True)
             sh("svc wifi disable")
             time.sleep(3)
             sh("svc wifi enable")
+            time.sleep(5)
+            sh("cmd wifi connect-network AndroidWifi open")
             up = wait(lambda: default_is(want), 90, 2)
         if not up:
-            nid, block = default_network()
-            print(f"INCONCLUSIVE: the emulator's {want} connection didn't come up validated (default network {nid}: {' '.join(block.split())[:600]})", flush=True)
+            wifi_says = " ".join(sh("cmd wifi status").split())[:500]
+            print(f"INCONCLUSIVE: the emulator's {want} connection didn't come up validated (connections: {networks()}; Wi-Fi: {wifi_says})", flush=True)
             for line in results:
                 print(line)
             sys.exit(2)
@@ -448,6 +469,14 @@ def bar_cover(where):
 
 step("The app, the player and its Plex server")
 print(sh("dumpsys webviewupdate | grep -i -m3 -E 'current webview package|version'"))
+# (Android tries each connection reaches the internet before it counts it as working, and the
+# app downloads only on Wi-Fi that does. The emulator's Wi-Fi now and then never gets through
+# that try, though a phone on working Wi-Fi gets through at once, and Android then keeps mobile
+# data as the phone's connection. So here each connection counts as working once it's up: set
+# before they come up again, as Android reads it then. Turning one off is seen as on a phone.)
+sh("settings put global captive_portal_mode 0")
+print(f"(captive_portal_mode {sh('settings get global captive_portal_mode').strip()}: each connection counts as working once it's up)")
+radios(wifi=False, data=False)
 adb("install", "-r", "-g", apk, timeout=300)
 start_servers()
 radios(wifi=True, data=True)
