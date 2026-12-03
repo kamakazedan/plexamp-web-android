@@ -1,0 +1,66 @@
+name: Downloads check
+
+# The app on an Android 15 emulator, as on a phone: set up with a stand-in player
+# (plexamp-web's own files, in front of its mock Plex server), a playlist
+# downloaded, then played on Wi-Fi, on mobile data, with the player out of reach,
+# and with no connection at all, and back online (see
+# .github/downloads-check/check.py). It takes a while: Actions › Downloads check ›
+# Run workflow, and on pull requests that change downloads or the player's bridge.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-wuz80k]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  device:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The player the app saves, and its mock Plex server.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kamakazedan/plexamp-web
+          path: plexamp-web
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Check the Gradle wrapper is Gradle's own
+        run: echo "7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
+
+      # (A debug build: its page can be read from DevTools, as the check does. See app/src/debug.)
+      - name: Build the debug APK
+        run: ./gradlew --no-daemon --stacktrace assembleDebug
+
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: What the check uses (Pillow for screenshots, websocket-client for DevTools)
+        run: python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow==11.3.0 websocket-client==1.8.0
+
+      - name: Start an Android 15 emulator
+        run: .github/downloads-check/start-emulator.sh
+
+      - name: Check
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          "$RUNNER_TEMP/venv/bin/python" .github/downloads-check/check.py \
+            app/build/outputs/apk/debug/app-debug.apk plexamp-web/web plexamp-web/dev/mock-plex.py "$RUNNER_TEMP/check"
