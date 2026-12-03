@@ -85,9 +85,8 @@ def wait(fn, seconds, every=1.0):
     while True:
         try:
             v = fn()
-        except Exception as e:  # noqa: BLE001 - tried again
+        except Exception:  # noqa: BLE001 - tried again
             v = None
-            last = e
         if v:
             return v
         if time.time() > end:
@@ -424,6 +423,23 @@ def from_phone(r):
 def plays(r):
     return bool(r) and r.get("state") == "playing" and (r.get("to") or 0) > (r.get("from") or 0) + 2
 
+def bar_cover(where):
+    """The mini player's cover, for the track the player was left on (up to 15 s)."""
+    if not p:
+        return
+    bar = in_page(
+        p,
+        """
+        const img = () => document.querySelector('#player-bar img');
+        await wait(() => img() && img().complete && img().naturalWidth > 0, 15000);
+        const i = img();
+        return { title: document.querySelector('#player-bar')?.innerText.split('\\n').slice(0, 2).join(' / '), img: !!i, ok: !!i && i.complete && i.naturalWidth > 0, src: i ? (i.currentSrc || i.getAttribute('src') || '').replace(/X-Plex-Token=[^&]*/, 'X-Plex-Token=…').slice(0, 200) : null };
+        """,
+    )
+    print(f"(the mini player: {bar})")
+    check(f"{where}: the mini player shows the cover of the track it was left on", bar and bar.get("ok"), json.dumps(bar))
+
+
 
 # ---------- the checks ----------
 
@@ -551,23 +567,6 @@ shown = in_page(p, "const t = await wait(() => document.querySelector('#tabs .ta
 shot("unreachable-open")
 check("the player opens from the phone, not a blank page", shown and shown.get("tabs"), json.dumps(shown) if shown else "no page")
 bar_cover("player out of reach")
-
-
-def bar_cover(where):
-    """The mini player's cover, for the track the player was left on (up to 15 s)."""
-    if not p:
-        return
-    bar = in_page(
-        p,
-        """
-        const img = () => document.querySelector('#player-bar img');
-        await wait(() => img() && img().complete && img().naturalWidth > 0, 15000);
-        const i = img();
-        return { title: document.querySelector('#player-bar')?.innerText.split('\\n').slice(0, 2).join(' / '), img: !!i, ok: !!i && i.complete && i.naturalWidth > 0, src: i ? (i.currentSrc || i.getAttribute('src') || '').replace(/X-Plex-Token=[^&]*/, 'X-Plex-Token=…').slice(0, 200) : null };
-        """,
-    )
-    print(f"(the mini player: {bar})")
-    check(f"{where}: the mini player shows the cover of the track it was left on", bar and bar.get("ok"), json.dumps(bar))
 
 
 def offline_checks(where):
