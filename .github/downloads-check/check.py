@@ -29,6 +29,9 @@ PKG = "io.github.kamakazedan.plexampweb"
 PLAYER = "http://10.0.2.2:8080/"
 PORT = 8080
 SERVER = "mock-server-1"
+# A token as long as Plex's: the app takes none shorter than 8 characters, so the
+# stand-in passes this on to the mock as its "t".
+TOKEN = "downloads-check-token"
 # The mock's playlists (see its dev/mock-plex.py): downloaded, added on mobile data
 # with Wi-Fi only, and one that's never downloaded.
 SUNDAY, WORKOUT, LATE = "206", "208", "207"
@@ -97,7 +100,7 @@ def start_servers():
         procs["mock"] = subprocess.Popen([sys.executable, mock_py, "--quiet"], stdout=open(os.path.join(work, "mock.log"), "a"), stderr=subprocess.STDOUT)
     if "standin" not in procs:
         procs["standin"] = subprocess.Popen(
-            [sys.executable, os.path.join(HERE, "standin.py"), web, str(PORT), "http://127.0.0.1:32400", STANDIN_LOG],
+            [sys.executable, os.path.join(HERE, "standin.py"), web, str(PORT), "http://127.0.0.1:32400", STANDIN_LOG, f"{TOKEN}=t"],
             stdout=open(os.path.join(work, "standin.out"), "a"), stderr=subprocess.STDOUT,
         )
     up = wait(lambda: urllib.request.urlopen(f"http://127.0.0.1:{PORT}/pms/identity", timeout=3).status == 200, 20, 0.5)
@@ -403,13 +406,14 @@ if not check("the player's page can be read (debug builds let DevTools in)", p i
     sys.exit(1)
 signed = in_page(
     p,
+    f"const token = {json.dumps(TOKEN)};"
     """
     if (document.querySelector('.wide-card:not(.skeleton)')) return 'ok';
     const link = await wait(() => [...document.querySelectorAll('button, a')].find((e) => e.textContent.trim() === 'Use a server address and token instead'), 30000);
     if (!link) return 'no sign-in page: ' + document.body.innerText.slice(0, 300);
     link.click();
     const form = await wait(() => document.querySelector('.login-form:not([hidden])'), 10000);
-    form.querySelector('input[type=password]').value = 't';
+    form.querySelector('input[type=password]').value = token;
     form.requestSubmit();
     const home = await wait(() => document.querySelector('.wide-card:not(.skeleton)'), 40000);
     return home ? 'ok' : 'no Home: ' + document.body.innerText.slice(0, 300);
@@ -475,6 +479,21 @@ in_page(p, f"const m = await import('./js/downloads.js'); await m.removeDownload
 shot("mobile-data")
 p.close()
 
+# (As on 2 December: the app opened on mobile data, and a download played at once, before
+# the player's heard what's on the phone. None of it may come over mobile data.)
+step("Opened again on mobile data, a downloaded track played straight away")
+restart_app()
+t0 = time.time()
+p = page(60)
+r = play_from(p, SUNDAY, 3) if p else None
+print(r)
+check("opened on mobile data, a downloaded track played at once plays", plays(r), json.dumps(r))
+check("...with nothing of it asked of the server, over mobile data", not asked_since(t0), str(asked_since(t0)))
+note(f"it played from {'the phone, as a download' if from_phone(r) else 'the server address, the app answering it from the phone' if r else '?'}")
+stop_playing(p) if p else None
+if p:
+    p.close()
+
 step("Opened again with the player out of reach (on Wi-Fi): the player and its Plex server stopped")
 radios(wifi=True, data=True)
 stop_servers()
@@ -501,7 +520,7 @@ def offline_checks(where):
           titles: cards.map((c) => c.querySelector('.card-title')?.textContent),
           marked: cards.filter((c) => c.querySelector('downloaded-mark:not([hidden])')).map((c) => c.querySelector('.card-title')?.textContent),
           pictures: cards.map((c) => { const i = c.querySelector('img'); return !!i && i.complete && i.naturalWidth > 0; }),
-          banner: document.querySelector('#banner')?.innerText || '',
+          banner: (() => { const b = document.querySelector('#banner'); return b && !b.hidden && b.getClientRects().length ? b.innerText : ''; })(),
         };
         """,
     )
@@ -552,7 +571,7 @@ radios(wifi=True, data=True)
 start_servers()
 if p:
     back = wait(lambda: in_page(p, "const m = await import('./js/connection.js'); return !m.connection.lost;"), 120, 5)
-    banner = in_page(p, "return document.querySelector('#banner')?.innerText || '';")
+    banner = in_page(p, "const b = document.querySelector('#banner'); return b && !b.hidden && b.getClientRects().length ? b.innerText : '';")
     check("back online, the player says it's connected again (the banner goes)", back and not banner.strip(), f"lost still: {not back}, banner {banner!r}")
     t0 = time.time()
     r = play_from(p, LATE, 0)
@@ -562,6 +581,19 @@ if p:
     shot("back-online")
 applog(40)
 standin_tail()
+
+step("Signing out in the player")
+if p:
+    try:
+        in_page(p, "const m = await import('./js/state.js'); setTimeout(() => m.signOut(), 0); return true;")
+    except Exception as e:  # noqa: BLE001 - the page goes as it signs out
+        print(f"(signing out: {e})")
+    back = wait(lambda: on_screen("Other ways to sign in"), 60, 3)
+    shot("signed-out")
+    check("signing out in the player brings back the app's own sign-in", back, str(texts())[:300])
+    left = wait(lambda: not [f for f in sh(f"run-as {PKG} find files/downloads -type f").split() if "/tracks/" in f or "/covers/" in f], 30, 2)
+    check("...and the downloads go from the phone with it", left, sh(f"run-as {PKG} find files/downloads -type f")[:600])
+    p.close()
 
 print("\n=== Results ===")
 for line in results:

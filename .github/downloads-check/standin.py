@@ -9,7 +9,10 @@ Every request is written to LOG as it's answered, one JSON line each:
 {"t": seconds since the epoch, "method", "path", "status", "bytes"}, so the check
 can tell what the app asked of the server, and when.
 
-    python3 standin.py WEB_DIR PORT UPSTREAM LOG
+    python3 standin.py WEB_DIR PORT UPSTREAM LOG [TOKEN=MOCKS]
+
+TOKEN=MOCKS: a token as long as Plex's (the app takes none shorter than 8
+characters, rightly), passed on to the mock as the one it knows (its "t").
 """
 import functools
 import http.client
@@ -51,6 +54,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, **TYPES}
     upstream = None
     log_file = None
+    alias = None  # (token as asked, token as the mock knows it)
 
     def note(self, status, size):
         line = json.dumps({"t": round(time.time(), 3), "method": self.command, "path": self.path, "status": status, "bytes": size})
@@ -116,6 +120,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else None
         headers = {k: v for k, v in self.headers.items() if k.lower() in ASKED}
+        if self.alias:
+            ours, mocks = self.alias
+            rest = rest.replace(f"X-Plex-Token={ours}", f"X-Plex-Token={mocks}")
+            headers = {k: (mocks if k.lower() == "x-plex-token" and v == ours else v) for k, v in headers.items()}
         try:
             conn = http.client.HTTPConnection(host, port, timeout=30)
             conn.request(self.command, rest, body=body, headers=headers)
@@ -150,6 +158,9 @@ def main():
     u = urllib.parse.urlsplit(upstream)
     Handler.upstream = (u.hostname, u.port or 80)
     Handler.log_file = log
+    if len(sys.argv) > 5:
+        ours, _, mocks = sys.argv[5].partition("=")
+        Handler.alias = (ours, mocks)
     handler = functools.partial(Handler, directory=web)
     server = http.server.ThreadingHTTPServer(("0.0.0.0", port), handler)
     server.daemon_threads = True
