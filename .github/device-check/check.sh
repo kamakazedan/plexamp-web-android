@@ -4,11 +4,12 @@
 # blocked by the phone in the ways phones block one app, and with Wi-Fi and
 # mobile data turned off and on again. Checks the app says so where the phone's
 # blocking it, and not where the phone's only offline, and that it connects
-# again after. Prints PASS, FAIL and NOTE lines, screenshots (small JPEGs, as
-# base64 between BEGIN and END lines) and the app's log, and fails where any
-# check did.
+# again after. Given two released APKs, also that the app connects after one's
+# installed over the other with Wi-Fi and mobile data off. Prints PASS, FAIL and
+# NOTE lines, screenshots (small JPEGs, as base64 between BEGIN and END lines)
+# and the app's log, and fails where any check did.
 #
-#   WEB_DIR=plexamp-web/web .github/device-check/check.sh app-debug.apk
+#   WEB_DIR=plexamp-web/web .github/device-check/check.sh app-debug.apk [old.apk new.apk]
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -268,6 +269,90 @@ shot player-page-blocked
 applog 40
 adb shell cmd connectivity set-package-networking-enabled true "$pkg" > /dev/null 2>&1
 adb shell cmd connectivity set-chain3-enabled false > /dev/null 2>&1
+
+# The released APKs (`old`, then `new` installed over it, as an update): set up
+# with the stand-in player, Wi-Fi and mobile data turned off, the update made,
+# then Wi-Fi and data turned on again; and the update made once they're back.
+old="${2:-}"
+new="${3:-}"
+released() {
+  adb uninstall "$pkg" > /dev/null 2>&1
+  adb install -g "$old" > /dev/null || return 1
+  uid="$(adb shell pm list packages -U "$pkg" | sed -n 's/.*uid:\([0-9]*\).*/\1/p' | tr -d '\r')"
+  adb logcat -c
+  front
+  wait_for "Your player" 30 || return 1
+  tap_by tap-id address > /dev/null
+  adb shell input text "10.0.2.2:8080"
+  tap "Continue" > /dev/null
+  wait_for "Other ways to sign in" 30
+}
+radios() {
+  if [ "$1" = off ]; then
+    adb shell svc wifi disable
+    adb shell svc data disable
+    sleep 10
+    return
+  fi
+  adb shell svc wifi enable
+  adb shell svc data enable
+  for _ in $(seq 1 30); do
+    adb shell dumpsys connectivity | grep -q "VALIDATED" && break
+    sleep 2
+  done
+  sleep 5
+}
+net_state() {
+  echo "--- the app and its network (uid $uid) ---"
+  adb shell dumpsys package "$pkg" | grep -E "versionName|android.permission.INTERNET" | head -n 3
+  adb shell dumpsys connectivity | grep -E "UID=$uid " | head -n 3
+  adb shell dumpsys connectivity trafficcontroller 2> /dev/null | grep -E "(^|[^0-9])$uid([^0-9]|$)" | head -n 10
+  echo "---"
+}
+if [ -n "$old" ] && [ -n "$new" ]; then
+  from="$(basename "$old" .apk)"
+  to="$(basename "$new" .apk)"
+
+  step "$from updated to $to with Wi-Fi and mobile data off (the released APKs)"
+  if released; then
+    r="$(sign_in)"
+    [ "$r" = reached ] && pass "$from: signing in reaches plex.tv" || fail "$from: signing in: $r"
+    net_state
+    radios off
+    r="$(sign_in)"
+    [ "$r" = failed ] && pass "$from, offline: signing in says it couldn't reach plex.tv" || fail "$from, offline: signing in: $r"
+    adb shell input keyevent 3
+    if adb install -r "$new"; then pass "$to installed over $from while offline"; else fail "$to didn't install over $from"; fi
+    radios on
+    adb shell dumpsys connectivity | grep -m1 -i "Active default network" | tr -d '\r'
+    net_state
+    r="$(sign_in)"
+    [ "$r" = reached ] && pass "updated while offline, back online: signing in reaches plex.tv" || fail "updated while offline, back online: signing in: $r"
+    adb shell am force-stop "$pkg"
+    r="$(sign_in)"
+    [ "$r" = reached ] && pass "updated while offline, closed and reopened: signing in reaches plex.tv" || fail "updated while offline, closed and reopened: signing in: $r"
+    shot updated-offline
+  else
+    fail "$from wasn't set up"
+    texts
+  fi
+
+  step "$from updated to $to once Wi-Fi and mobile data are back on"
+  if released; then
+    r="$(sign_in)"
+    [ "$r" = reached ] && pass "$from again: signing in reaches plex.tv" || fail "$from again: signing in: $r"
+    radios off
+    radios on
+    adb shell input keyevent 3
+    if adb install -r "$new"; then pass "$to installed over $from once back online"; else fail "$to didn't install over $from"; fi
+    net_state
+    r="$(sign_in)"
+    [ "$r" = reached ] && pass "updated once back online: signing in reaches plex.tv" || fail "updated once back online: signing in: $r"
+  else
+    fail "$from wasn't set up again"
+    texts
+  fi
+fi
 
 step "What the stand-in player was asked for"
 tail -n 40 "$tmp/player.log"

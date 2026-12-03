@@ -52,10 +52,24 @@ jobs:
       - name: Pillow, for the screenshots
         run: python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow
 
+      # (For the update check: the two releases either side of 2026-12-02's update.)
+      - name: The released 0.3.1 and 0.3.3
+        run: |
+          mkdir -p "$RUNNER_TEMP/releases"
+          cd "$RUNNER_TEMP/releases"
+          for v in 0.3.1 0.3.3; do
+            for f in "plexamp-web-android-$v.apk" "plexamp-web-android-$v.apk.sha256"; do
+              curl -fsSL --retry 3 -o "$f" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$v/$f"
+            done
+            sha256sum -c "plexamp-web-android-$v.apk.sha256"
+          done
+
       - name: Start an Android 15 emulator
         run: .github/device-check/start-emulator.sh
 
       - name: Check
         env:
           WEB_DIR: ${{ github.workspace }}/plexamp-web/web
-        run: .github/device-check/check.sh app/build/outputs/apk/debug/app-debug.apk
+        run: |
+          .github/device-check/check.sh app/build/outputs/apk/debug/app-debug.apk \
+            "$RUNNER_TEMP/releases/plexamp-web-android-0.3.1.apk" "$RUNNER_TEMP/releases/plexamp-web-android-0.3.3.apk"
