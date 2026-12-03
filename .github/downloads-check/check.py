@@ -289,7 +289,9 @@ def page(seconds=60):
                 targets = []
             for t in targets:
                 if t.get("type") == "page" and t.get("url", "").startswith(PLAYER) and t.get("webSocketDebuggerUrl"):
-                    return Page(t["webSocketDebuggerUrl"])
+                    p = Page(t["webSocketDebuggerUrl"])
+                    settle(p, max(10, end - time.time()))
+                    return p
         time.sleep(2)
     print(f"(no page: sockets {socks if 'socks' in dir() else '?'}, app pid {sh(f'pidof {PKG}').strip()!r})", flush=True)
     return None
@@ -299,8 +301,41 @@ def page(seconds=60):
 WAIT = "const wait = async (f, ms) => { const end = Date.now() + ms; for (;;) { let v; try { v = await f(); } catch { v = null; } if (v || Date.now() > end) return v; await new Promise((r) => setTimeout(r, 250)); } };"
 
 
+reloads = []
+
+
+def settle(p, seconds=60):
+    """Till the page has loaded, and stayed the same page for 2 s (as it can load twice as
+    the app opens: the address it was asked for, then the one it's sent to)."""
+    end = time.time() + seconds
+    last = None
+    while time.time() < end:
+        try:
+            now = p.js("document.readyState === 'complete' && document.querySelector('#main') ? String(performance.timeOrigin) : ''")
+        except (RuntimeError, websocket.WebSocketException, OSError):
+            now = ""
+        if now and now == last:
+            return True
+        last = now
+        time.sleep(2)
+    return False
+
+
 def in_page(p, body):
-    return p.js(f"(async () => {{ {WAIT} {body} }})()")
+    """Runs `body` in the page; where the page reloads under it, once the page has
+    settled, runs it again (each body here can be), and the reload's noted."""
+    expr = f"(async () => {{ {WAIT} {body} }})()"
+    for attempt in range(3):
+        try:
+            return p.js(expr)
+        except RuntimeError as e:
+            if "context" not in str(e).lower() or attempt == 2:
+                raise
+            where = " ".join(body.split())[:80]
+            reloads.append(where)
+            print(f"(the page reloaded under the check, at: {where})", flush=True)
+            settle(p)
+    return None
 
 
 def downloads_state(p):
@@ -369,6 +404,7 @@ if not check("the player's page can be read (debug builds let DevTools in)", p i
 signed = in_page(
     p,
     """
+    if (document.querySelector('.wide-card:not(.skeleton)')) return 'ok';
     const link = await wait(() => [...document.querySelectorAll('button, a')].find((e) => e.textContent.trim() === 'Use a server address and token instead'), 30000);
     if (!link) return 'no sign-in page: ' + document.body.innerText.slice(0, 300);
     link.click();
@@ -530,5 +566,7 @@ standin_tail()
 print("\n=== Results ===")
 for line in results:
     print(line)
+if reloads:
+    print(f"(the page reloaded under the check {len(reloads)} time(s): {reloads})")
 stop_servers()
 sys.exit(1 if any(line.startswith("FAIL") for line in results) else 0)
