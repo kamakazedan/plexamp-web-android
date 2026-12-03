@@ -251,20 +251,20 @@ wait_for "Other ways to sign in" 30 || texts
 r="$(sign_in)"
 [ "$r" = reached ] && pass "reopened: signing in reaches plex.tv" || fail "reopened: signing in: $r"
 
-step "The player's page, blocked"
+step "The player's page, opened while blocked"
+# (Its own sign-in page, from the saved copy: it asks the player whether it has an
+# offline password, which the phone refuses.)
 adb logcat -c
-tap "Other ways to sign in" > /dev/null
-sleep 10
-shot player-page
 adb shell cmd connectivity set-chain3-enabled true > /dev/null 2>&1
 adb shell cmd connectivity set-package-networking-enabled false "$pkg" > /dev/null 2>&1
-# (The page asks after its server now and then: whatever it asks meanwhile.)
-if wait_for "Your phone is blocking" 75; then
+front
+tap "Other ways to sign in" > /dev/null
+if wait_for "Your phone is blocking" 60; then
   pass "player page: the app says the phone is blocking it"
-  shot player-page-blocked
 else
-  note "player page: no notice (the page asked for nothing meanwhile, or the app missed it)"
+  note "player page: no notice (the page asked for nothing, or the app missed it)"
 fi
+shot player-page-blocked
 applog 40
 adb shell cmd connectivity set-package-networking-enabled true "$pkg" > /dev/null 2>&1
 adb shell cmd connectivity set-chain3-enabled false > /dev/null 2>&1

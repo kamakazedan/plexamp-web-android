@@ -7,12 +7,15 @@ sdk="${ANDROID_HOME:?}"
 image="system-images;android-35;google_apis;x86_64"
 tools="$sdk/cmdline-tools/latest/bin"
 export PATH="$sdk/platform-tools:$sdk/emulator:$PATH"
+# (Where avdmanager makes it and the emulator looks for it, whatever the runner's set.)
+export ANDROID_AVD_HOME="${RUNNER_TEMP:-/tmp}/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 
 yes | "$tools/sdkmanager" --licenses > /dev/null || true
 "$tools/sdkmanager" --install emulator platform-tools "$image" > /dev/null
 echo no | "$tools/avdmanager" create avd --force -n check -k "$image" -d pixel_6
 # (A hardware keyboard: no on-screen one over the buttons.)
-echo "hw.keyboard=yes" >> "$HOME/.android/avd/check.avd/config.ini"
+echo "hw.keyboard=yes" >> "$ANDROID_AVD_HOME/check.avd/config.ini"
 
 nohup emulator -avd check -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
   -camera-back none -camera-front none > "${RUNNER_TEMP:-/tmp}/emulator.log" 2>&1 &
