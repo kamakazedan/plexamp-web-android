@@ -5,16 +5,17 @@ import android.os.SystemClock
 import android.util.Log
 import io.github.kamakazedan.plexampweb.BuildConfig
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Whether the phone is blocking the app's connection now (see NetBlock), for the screen to
@@ -87,31 +88,51 @@ class BlockWatch(
         // (No connection at all: offline, which the player says itself. Where Android's
         // blocking the app, it hides the connection from it too.)
         if (!Connectivity.isOnline(context) && !androidBlocks()) return false to "offline"
-        val first = probe()
-        if (first == NetBlock.Verdict.CLEAR) return false to "answered"
-        if (_blocked.value) return true to "still $first"
+        var verdict = probe()
+        if (verdict == NetBlock.Verdict.CLEAR) return false to "clear"
+        if (_blocked.value) return true to "still $verdict"
         // Not said yet: asked again to be sure, a moment later (a connection changing, or
         // Android's block on an app out of sight lifting as it comes back, passes). Where
-        // nothing answered on a connection Android has seen working, Android checks the
-        // connection again first: where it's stopped working, Android says so.
-        if (first == NetBlock.Verdict.LIKELY) Connectivity.reportNoAnswer(context)
-        delay(if (first == NetBlock.Verdict.LIKELY) CONFIRM_LIKELY_MS else CONFIRM_BLOCKED_MS)
-        val second = probe()
-        return (second != NetBlock.Verdict.CLEAR) to "$first, then $second"
+        // nothing answered on a connection Android has seen working, twice more, and
+        // longer, with Android asked to check the connection again meanwhile: where it's
+        // stopped working (in a tunnel, say, or a router that's lost the internet), Android
+        // finds so, and it isn't the phone.
+        val seen = mutableListOf(verdict)
+        val waits = if (verdict == NetBlock.Verdict.LIKELY) CONFIRM_LIKELY_MS else CONFIRM_BLOCKED_MS
+        for (wait in waits) {
+            if (verdict == NetBlock.Verdict.LIKELY) Connectivity.reportNoAnswer(context)
+            delay(wait)
+            verdict = probe()
+            seen += verdict
+            if (verdict == NetBlock.Verdict.CLEAR) break
+        }
+        return (verdict != NetBlock.Verdict.CLEAR) to seen.joinToString(", then ")
     }
 
     private fun androidBlocks() = androidSays || Connectivity.isBlockedByAndroid(context)
 
-    private suspend fun probe(): NetBlock.Verdict = coroutineScope {
+    private suspend fun probe(): NetBlock.Verdict {
         val player = playerUrl()
-        val plexTv = async { reach(PLEX_TV) }
-        val atPlayer = player?.let { async { reach(it) } }
-        NetBlock.verdict(
+        // (Each in the app's scope, so one still waiting at the deadline is left to end by
+        // itself, as no answer.)
+        val plexTv = scope.async(Dispatchers.IO) { reach(PLEX_TV) }
+        val atPlayer = player?.let { scope.async(Dispatchers.IO) { reach(it) } }
+        val deadline = SystemClock.elapsedRealtime() + PROBE_DEADLINE_MS
+        val plexTvReach = answer(plexTv, deadline)
+        val playerReach = atPlayer?.let { answer(it, deadline) }
+        // (What Android says once they're answered, or not: it may have checked the
+        // connection again meanwhile.)
+        return NetBlock.verdict(
             osBlocked = androidBlocks(),
             validated = Connectivity.isValidated(context),
-            plexTv = plexTv.await(),
-            player = atPlayer?.await(),
+            plexTv = plexTvReach,
+            player = playerReach,
         )
+    }
+
+    private suspend fun answer(reach: Deferred<NetBlock.Reach>, deadline: Long): NetBlock.Reach {
+        val left = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1)
+        return withTimeoutOrNull(left) { reach.await() } ?: NetBlock.Reach.NO_ANSWER
     }
 
     /** What a request for `url`'s first page meets (nothing of yours sent: no sign-in, nor id). */
@@ -133,11 +154,14 @@ class BlockWatch(
         const val PLEX_TV = "https://plex.tv/"
         const val PROBE_TIMEOUT_MS = 8000
 
+        /** The most a probe waits for both answers (a name with several addresses is tried at each in turn). */
+        const val PROBE_DEADLINE_MS = 10_000L
+
         /** Between checks the page's failed requests ask for: it asks its server every 30 s while it can't reach it. */
         const val MIN_GAP_MS = 60_000L
 
         /** Before asking again, to be sure: time for Android to check the connection, where it's asked to. */
-        const val CONFIRM_LIKELY_MS = 6000L
-        const val CONFIRM_BLOCKED_MS = 3000L
+        val CONFIRM_LIKELY_MS = listOf(10_000L, 20_000L)
+        val CONFIRM_BLOCKED_MS = listOf(3000L)
     }
 }

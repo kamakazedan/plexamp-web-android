@@ -128,7 +128,7 @@ blocked_check() {
   sleep 2
   r="$(sign_in)"
   [ "$r" = failed ] && pass "$name: signing in says it couldn't reach plex.tv" || fail "$name: signing in: $r"
-  if wait_for "Your phone is blocking" 60; then
+  if wait_for "Your phone is blocking" 120; then
     pass "$name: the app says the phone is blocking it"
   else
     fail "$name: the app didn't say the phone is blocking it"
@@ -216,6 +216,36 @@ for target in DROP REJECT; do
     "adb shell iptables -D OUTPUT -m owner --uid-owner $uid -j $target; adb shell ip6tables -D OUTPUT -m owner --uid-owner $uid -j $target"
 done
 
+# Nothing past the emulator's own network answers anyone, the app or Android, and
+# the stand-in player doesn't either, while Android's connection stays up: as in
+# a tunnel, or behind a router that's lost the internet. Not the phone blocking
+# the app, so no notice. (adb, the emulator's DNS and loopback still work.)
+step "Nothing answering anyone, the connection still up (a tunnel, say)"
+dead_rules=(
+  "OUTPUT 1 ! -o lo ! -d 10.0.2.0/24 -j DROP"
+  "OUTPUT 1 -d 10.0.2.2 -p tcp --dport 8080 -j DROP"
+)
+adb logcat -c
+if adb shell iptables -I ${dead_rules[0]} && adb shell iptables -I ${dead_rules[1]} && adb shell ip6tables -I OUTPUT 1 ! -o lo -j DROP; then
+  r="$(sign_in)"
+  [ "$r" = failed ] && pass "dead zone: signing in says it couldn't reach plex.tv" || fail "dead zone: signing in: $r"
+  if wait_for "Your phone is blocking" 100; then
+    fail "dead zone: the app said the phone is blocking it (nothing answers anyone)"
+  else
+    pass "dead zone: no notice (nothing answers anyone, so it isn't the phone)"
+  fi
+  shot dead-zone
+  applog 30
+  echo "--- Android on the connection ---"
+  adb shell dumpsys connectivity | grep -E "NetworkAgentInfo|everValidated|lastValidated" | head -n 6
+  echo "---"
+else
+  note "dead zone: couldn't set it up here"
+fi
+adb shell iptables -D ${dead_rules[1]/OUTPUT 1/OUTPUT}
+adb shell iptables -D ${dead_rules[0]/OUTPUT 1/OUTPUT}
+adb shell ip6tables -D OUTPUT ! -o lo -j DROP
+
 step "Wi-Fi and mobile data off, then on again"
 adb logcat -c
 adb shell svc wifi disable
@@ -260,7 +290,7 @@ adb shell cmd connectivity set-chain3-enabled true > /dev/null 2>&1
 adb shell cmd connectivity set-package-networking-enabled false "$pkg" > /dev/null 2>&1
 front
 tap "Other ways to sign in" > /dev/null
-if wait_for "Your phone is blocking" 60; then
+if wait_for "Your phone is blocking" 120; then
   pass "player page: the app says the phone is blocking it"
 else
   note "player page: no notice (the page asked for nothing, or the app missed it)"
