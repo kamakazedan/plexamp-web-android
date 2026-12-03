@@ -3,6 +3,24 @@
 What changed in each version of plexamp-web for Android, newest first. The
 version you're running is in **Settings** (long-press the app's icon).
 
+## 0.3.4 - 2026-12-03
+
+### Fixed
+
+- **"Can't reach" your server when it was your phone blocking the app**: where
+  the phone itself stops the app connecting (its own data switches for the
+  app, which some phones keep till they're turned back on, or a block only a
+  restart clears), the app now says so, with a button to its settings,
+  rather than the player only saying it can't reach your server, and signing
+  in that it can't reach plex.tv. It finds out by asking plex.tv and your
+  player whether the app's requests reach them, only as something fails, and
+  the notice goes by itself once they do.
+- **Signing in said it couldn't reach plex.tv when plex.tv had answered** with
+  an error: it now says plex.tv's error, and to try again in a few minutes.
+- Smaller things: where the phone takes away the app's permission to use the
+  network, entering your player's address says the phone's blocking the app,
+  rather than closing the app.
+
 ## 0.3.3 - 2026-12-02
 
 ### Fixed

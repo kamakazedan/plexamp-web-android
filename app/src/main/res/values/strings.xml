@@ -30,6 +30,7 @@
     <string name="problem_not_player">That address isn\'t a plexamp-web player.</string>
     <string name="problem_downgrade">That address sends you on to %1$s, which isn\'t encrypted. Enter that address if you mean to use it.</string>
     <string name="problem_too_big">The player has more files than expected, so it wasn\'t saved.</string>
+    <string name="problem_blocked">This phone is blocking the app\'s connection.</string>
 
     <!-- Sign in with Plex -->
     <string name="signin_title">Sign in with Plex</string>
@@ -40,6 +41,7 @@
     <string name="signin_finishing">Finishing sign-in…</string>
     <string name="signin_not_finished">Sign-in wasn\'t finished on plex.tv. Try again.</string>
     <string name="signin_unreachable">Couldn\'t reach plex.tv. Check the connection and try again.</string>
+    <string name="signin_refused">plex.tv answered with an error (%1$d). Try again in a few minutes.</string>
     <string name="signin_other_ways">Other ways to sign in</string>
     <string name="signin_other_player">Use another player</string>
     <string name="signin_no_browser">No browser was found to open plex.tv.</string>
@@ -62,6 +64,10 @@
     <string name="player_save_failed">Couldn\'t save the file.</string>
     <string name="player_no_app">No app was found to open that.</string>
     <string name="player_restarting">The player stopped unexpectedly, so it was opened again.</string>
+
+    <!-- The phone blocking the app's connection: its button opens the app's settings, where phones keep its data switches -->
+    <string name="blocked_notice">Your phone is blocking this app\'s connection. Check its settings, or restart the phone.</string>
+    <string name="blocked_settings">Settings</string>
 
     <!-- What's playing, in the notification -->
     <string name="playback_channel">Playing</string>

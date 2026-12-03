@@ -10,6 +10,7 @@ import io.github.kamakazedan.plexampweb.gui.GuiUpdateWorker
 import io.github.kamakazedan.plexampweb.gui.GuiUpdates
 import io.github.kamakazedan.plexampweb.media.MediaBridge
 import io.github.kamakazedan.plexampweb.media.PlaybackService
+import io.github.kamakazedan.plexampweb.net.BlockWatch
 import io.github.kamakazedan.plexampweb.net.Connectivity
 import io.github.kamakazedan.plexampweb.update.AppUpdates
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +33,10 @@ class PlexampWebApp : Application() {
     lateinit var updates: AppUpdates
         private set
 
+    /** Whether the phone is blocking the app's connection (MainActivity says so). */
+    lateinit var netBlock: BlockWatch
+        private set
+
     /** Work that outlives a screen (saving the player), on the main thread. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -47,9 +52,10 @@ class PlexampWebApp : Application() {
         media = MediaBridge(this)
         downloads = Downloads(this, prefs) { media.state == MediaBridge.State.PLAYING }
         updates = AppUpdates(prefs)
+        netBlock = BlockWatch(this, scope) { prefs.playerUrl }
         PlaybackService.createChannel(this)
         DownloadWorker.createChannel(this)
-        Connectivity.watch(this) { online, unmetered ->
+        Connectivity.watch(this, onBlocked = netBlock::androidSays) { online, unmetered ->
             if (unmetered) scope.launch { gui.checkSoon() }
             downloads.networkChanged(online, unmetered)
             media.networkChanged()

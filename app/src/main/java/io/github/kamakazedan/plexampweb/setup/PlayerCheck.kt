@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import io.github.kamakazedan.plexampweb.R
 import io.github.kamakazedan.plexampweb.gui.GuiRefs
 import io.github.kamakazedan.plexampweb.net.Http
+import io.github.kamakazedan.plexampweb.net.NetBlock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -26,8 +27,11 @@ object PlayerCheck {
         /** It moves from https:// to `to`, a plain http:// address, which isn't followed. */
         data class Unencrypted(val to: String) : Result
 
-        /** Not one, or it couldn't be reached: `message` says why, with `code` where it has a %d. */
-        data class Problem(@param:StringRes val message: Int, val code: Int = 0) : Result
+        /**
+         * Not one, or it couldn't be reached: `message` says why, with `code` where it has
+         * a %d; `reach`, what the request met, where it wasn't answered.
+         */
+        data class Problem(@param:StringRes val message: Int, val code: Int = 0, val reach: NetBlock.Reach? = null) : Result
     }
 
     suspend fun check(address: String): Result = withContext(Dispatchers.IO) {
@@ -62,10 +66,15 @@ object PlayerCheck {
         Result.Problem(R.string.problem_error, 310)
     }
 
-    private fun problemFor(e: IOException): Result.Problem = when (e) {
-        is UnknownHostException -> Result.Problem(R.string.problem_unknown_host)
-        is SocketTimeoutException -> Result.Problem(R.string.problem_timeout)
-        is SSLException -> Result.Problem(R.string.problem_certificate)
-        else -> Result.Problem(R.string.problem_unreachable)
+    private fun problemFor(e: IOException): Result.Problem {
+        val reach = NetBlock.reachOf(e)
+        val message = when {
+            reach == NetBlock.Reach.REFUSED -> R.string.problem_blocked
+            e is UnknownHostException -> R.string.problem_unknown_host
+            e is SocketTimeoutException -> R.string.problem_timeout
+            e is SSLException -> R.string.problem_certificate
+            else -> R.string.problem_unreachable
+        }
+        return Result.Problem(message, reach = reach)
     }
 }
