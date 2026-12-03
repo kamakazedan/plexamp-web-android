@@ -1,0 +1,61 @@
+name: Device check
+
+# The app on an Android 15 emulator, blocked by the phone in the ways phones
+# block one app, and with Wi-Fi and mobile data turned off and on again: that it
+# says so where the phone's blocking it, not where it's only offline, and
+# connects again after (see .github/device-check/check.sh). By hand, as it
+# takes a while: Actions › Device check › Run workflow.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-roc8ur]
+
+permissions:
+  contents: read
+
+jobs:
+  device:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The player the app saves, served from this machine as a stand-in.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kamakazedan/plexamp-web
+          path: plexamp-web
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Check the Gradle wrapper is Gradle's own
+        run: echo "7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
+
+      - name: Test and build the debug APK
+        env:
+          PLEXAMP_WEB_DIR: ${{ github.workspace }}/plexamp-web/web
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug assembleDebug
+
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Pillow, for the screenshots
+        run: python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow
+
+      - name: Start an Android 15 emulator
+        run: .github/device-check/start-emulator.sh
+
+      - name: Check
+        env:
+          WEB_DIR: ${{ github.workspace }}/plexamp-web/web
+        run: .github/device-check/check.sh app/build/outputs/apk/debug/app-debug.apk
