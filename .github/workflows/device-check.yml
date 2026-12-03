@@ -1,14 +1,14 @@
 name: Device check
 
 # The app on an Android 15 emulator, blocked by the phone in the ways phones
-# block one app, and with Wi-Fi and mobile data turned off and on again: that it
-# says so where the phone's blocking it, not where it's only offline, and
-# connects again after (see .github/device-check/check.sh). By hand, as it
-# takes a while: Actions › Device check › Run workflow.
+# block one app, with nothing answering anyone, and with Wi-Fi and mobile data
+# turned off and on again (an update from 0.3.1 to 0.3.3 made meanwhile too):
+# that it says so where the phone's blocking it, not where it's only offline or
+# the connection's down, and connects again after (see
+# .github/device-check/check.sh). By hand, as it takes a while: Actions ›
+# Device check › Run workflow.
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-roc8ur]
 
 permissions:
   contents: read

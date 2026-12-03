@@ -7,14 +7,14 @@ version you're running is in **Settings** (long-press the app's icon).
 
 ### Fixed
 
-- **"Can't reach" your server when it was your phone blocking the app**: where
-  the phone itself stops the app connecting (its own data switches for the
-  app, which some phones keep till they're turned back on, or a block only a
-  restart clears), the app now says so, with a button to its settings,
-  rather than the player only saying it can't reach your server, and signing
-  in that it can't reach plex.tv. It finds out by asking plex.tv and your
-  player whether the app's requests reach them, only as something fails, and
-  the notice goes by itself once they do.
+- **"Can't reach" your server, and "Couldn't reach plex.tv", when it was your
+  phone stopping this app connecting** while other apps got through (the
+  phone's own data switches for the app, or a block that only a restart or
+  reinstall clears): the app now says the phone is blocking it, with a
+  button to its settings. It finds out only as something fails, by asking
+  plex.tv and your player whether the app's requests reach them, and the
+  notice goes by itself once they do. A connection that's stopped working
+  for every app, in a tunnel say, isn't taken for the phone.
 - **Signing in said it couldn't reach plex.tv when plex.tv had answered** with
   an error: it now says plex.tv's error, and to try again in a few minutes.
 - Smaller things: where the phone takes away the app's permission to use the
