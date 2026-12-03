@@ -2,24 +2,25 @@ name: Downloads check
 
 # The app on an Android 15 emulator, as on a phone: set up with a stand-in player
 # (plexamp-web's own files, in front of its mock Plex server), a playlist
-# downloaded, then played on Wi-Fi, on mobile data, with the player out of reach,
-# and with no connection at all, and back online (see
-# .github/downloads-check/check.py). It takes a while: Actions › Downloads check ›
-# Run workflow, and on pull requests that change downloads or the player's bridge.
+# downloaded, then played on Wi-Fi, on mobile data, opened again on mobile data,
+# with the player out of reach, with no connection at all, and back online; then
+# a new version of the player, and signing out (see
+# .github/downloads-check/check.py). About 8 minutes, by hand only: Actions ›
+# Downloads check › Run workflow, with the player to check the app with (main,
+# or a plexamp-web branch with a change to try on the phone).
 on:
   workflow_dispatch:
     inputs:
       player:
         description: "The player (plexamp-web) to check the app with: a branch, tag or commit"
         default: main
-  push:
-    branches: [claude/project-thread-wuz80k]
 
 permissions:
   contents: read
 
+# (Runs with different players don't stop each other.)
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.player }}
   cancel-in-progress: true
 
 jobs:

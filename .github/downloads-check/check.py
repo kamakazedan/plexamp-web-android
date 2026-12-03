@@ -2,13 +2,16 @@
 """The downloads check (see .github/workflows/downloads-check.yml): the app, on the
 emulator start-emulator.sh started, set up with a stand-in player (standin.py, in
 front of plexamp-web's mock Plex server), a playlist downloaded, then played on
-Wi-Fi, on mobile data, with the player out of reach, and with no connection at all,
-and back online again. What the page does is read from the page itself, as Chrome's
-DevTools read it (debug builds let them: app/src/debug); what the app asks of the
-server, from the stand-in's log; what Android shows, from adb.
+Wi-Fi, on mobile data, opened again on mobile data, with the player out of reach,
+and with no connection at all, and back online again; then a new version of the
+player, found with Check for updates, and signing out. What the page does is read
+from the page itself, as Chrome's DevTools read it (debug builds let them:
+app/src/debug); what the app asks of the server, from the stand-in's log; what
+Android shows, from adb.
 
 Prints PASS, FAIL and NOTE lines, screenshots (small JPEGs, as base64 between BEGIN
-and END lines) and the app's log, and exits 1 where any check failed.
+and END lines) and the app's log, and exits 1 where any check failed, or 2
+(INCONCLUSIVE) where the emulator's connection wouldn't come up as a step needed.
 
     check.py APK WEB_DIR MOCK_PLEX_PY WORK_DIR
 """
