@@ -565,6 +565,23 @@ covers = [f for f in files.split() if "/covers/" in f]
 check("its tracks and cover are files on the phone, under the server's own place", len(tracks) >= 9 and covers and f"servers/{SERVER}" in files, files[:800])
 shot("downloaded")
 
+# (Smart crossfades and loudness levelling, offline: the player keeps the server's
+# loudness analysis of the tracks on the phone, read while it's in reach, on Wi-Fi.)
+kept = in_page(
+    p,
+    """
+    const d = await import('./js/downloads.js');
+    if (!d.downloadedIds) return { error: 'this player keeps no loudness (older than 0.41.12)' };
+    const ids = d.downloadedIds();
+    const read = () => { const k = Object.keys(localStorage).find((x) => x.startsWith('pw.loudness.')); try { return k ? JSON.parse(localStorage.getItem(k)).t : []; } catch { return []; } };
+    const all = await wait(() => { const t = new Set(read().map((e) => e[0])); return ids.length > 0 && ids.every((id) => t.has(id)); }, 60000);
+    const t = new Map(read());
+    return { all: !!all, ids, ended: ids.filter((id) => Array.isArray(t.get(id)?.[2])), unanalysed: ids.filter((id) => t.get(id)?.[2] === 0) };
+    """,
+)
+print(f"(kept loudness: {kept})")
+check("the loudness of the tracks on the phone is read from the server and kept on it", kept and kept.get("all") and kept.get("ended"), json.dumps(kept))
+
 step("Playing it on Wi-Fi (Play downloads: Always)")
 t0 = time.time()
 r = play_from(p, SUNDAY, 0)
@@ -668,7 +685,47 @@ def offline_checks(where):
     stop_playing(p)
 
 
+def smart_checks(where):
+    """Smart crossfade and loudness levelling with the server out of reach: a downloaded
+    track that dies away fades into the next from where it's quiet enough, by the
+    loudness kept on the phone (not played out, the next straight after), levelled."""
+    if not p:
+        return
+    r = in_page(
+        p,
+        """
+        const { player: pl, levelFor } = await import('./js/player.js');
+        const { keptLoudness } = await import('./js/loudness.js');
+        const { followsOnAlbum } = await import('./js/transitions.js');
+        const q = pl.queue;
+        const i = q.findIndex((t, n) => n < q.length - 1 && keptLoudness(t)?.span?.quietFrom?.quiet != null && !followsOnAlbum(t, q[n + 1]));
+        if (i < 0) return { error: 'no downloaded track with a quiet ending in the queue', kept: q.map((t) => keptLoudness(t)) };
+        const k = keptLoudness(q[i]);
+        pl.jump(i);
+        await wait(() => pl.state === 'playing' && pl.index === i && pl.deck.local && pl.time > 0.5, 20000);
+        pl.seek(Math.max(0, k.span.quietFrom.quiet - 3));
+        const change = await wait(() => (pl.index === i && pl.transition ? { kind: pl.transition.plan.kind, why: pl.transition.plan.why, at: pl.transition.plan.at, fade: pl.transition.plan.fade, local: !!pl.deck.local, level: pl.deck.level } : null), 25000);
+        const out = { i, title: q[i].title, quiet: k.span.quietFrom.quiet, end: k.span.end, gains: k.gains, expected: k.gains ? levelFor(k.gains, pl.albumOrder(i)) : null, levelling: pl.levelling, change, fades: (await import('./js/state.js')).app.settings.fades };
+        pl.pause();
+        return out;
+        """,
+    )
+    print(f"({where}, Smart: {r})")
+    ch = (r or {}).get("change") or {}
+    check(
+        f"{where}: Smart crossfade fades a downloaded track into the next from where it's quiet enough, by its loudness kept on the phone",
+        ch.get("kind") == "fade" and ch.get("why") == "quiet" and abs((ch.get("at") or 0) - (r or {}).get("quiet", -9)) < 0.05 and ch.get("local"),
+        json.dumps(r),
+    )
+    check(
+        f"{where}: ...and levels it by its kept gains",
+        (r or {}).get("expected") is not None and abs((ch.get("level") or 0) - r["expected"]) < 0.01,
+        json.dumps(r),
+    )
+
+
 offline_checks("player out of reach")
+smart_checks("player out of reach")
 applog(30)
 standin_tail()
 if p:
@@ -684,6 +741,7 @@ shot("offline-open")
 check("offline: the player opens from the phone, not a blank page", shown and shown.get("tabs"), json.dumps(shown) if shown else "no page")
 bar_cover("offline")
 offline_checks("offline")
+smart_checks("offline")
 applog(30)
 
 step("Back online: the connection and the player back")
